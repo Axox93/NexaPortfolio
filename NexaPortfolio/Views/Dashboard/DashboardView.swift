@@ -153,31 +153,83 @@ struct DashboardView: View {
         DashboardPositionSort(rawValue: positionSortRawValue) ?? .value
     }
 
-    private var sortedPositions: [Holding] {
-        let positions = Array(
-            holdings
-                .filter { $0.quantity > 0 }
-                .sorted { $0.marketValueInPortfolioCurrency > $1.marketValueInPortfolioCurrency }
-                .prefix(25)
-        )
-        return positions.sorted { lhs, rhs in
-            switch positionSort {
-            case .value:
-                if lhs.marketValueInPortfolioCurrency != rhs.marketValueInPortfolioCurrency {
-                    return lhs.marketValueInPortfolioCurrency > rhs.marketValueInPortfolioCurrency
+    private struct ConsolidatedPosition: Identifiable {
+        let id: String
+        let lines: [Holding]
+
+        var symbol: String { lines[0].symbol }
+        var name: String { lines[0].displayName }
+        var quantity: Double { lines.reduce(0) { $0 + $1.quantity } }
+        var yield: Double { lines.map(\.dividendYieldPercent).max() ?? 0 }
+    }
+
+    private func positionKey(_ holding: Holding) -> String {
+        let symbol = holding.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch symbol {
+        case "FDJ", "FDJ.PA": return "FDJ.PA"
+        default: return symbol
+        }
+    }
+
+    private var consolidatedPositions: [ConsolidatedPosition] {
+        Dictionary(grouping: holdings.filter { $0.quantity > 0 }, by: positionKey)
+            .map { ConsolidatedPosition(id: $0.key, lines: $0.value) }
+            .sorted { lhs, rhs in
+                switch positionSort {
+                case .value:
+                    let a = lhs.lines.reduce(0.0) { $0 + ($1.portfolio?.currencyCode == primaryCurrency ? $1.marketValueInPortfolioCurrency : 0) }
+                    let b = rhs.lines.reduce(0.0) { $0 + ($1.portfolio?.currencyCode == primaryCurrency ? $1.marketValueInPortfolioCurrency : 0) }
+                    if a != b { return a > b }
+                case .alphabetical:
+                    let order = lhs.name.localizedStandardCompare(rhs.name)
+                    if order != .orderedSame { return order == .orderedAscending }
+                case .dividendYield:
+                    if lhs.yield != rhs.yield { return lhs.yield > rhs.yield }
                 }
-            case .alphabetical:
-                let comparison = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
-                if comparison != .orderedSame { return comparison == .orderedAscending }
-            case .dividendYield:
-                if lhs.dividendYieldPercent != rhs.dividendYieldPercent {
-                    return lhs.dividendYieldPercent > rhs.dividendYieldPercent
+                return lhs.id < rhs.id
+            }
+    }
+
+    private func consolidatedRow(_ position: ConsolidatedPosition) -> some View {
+        let values = Dictionary(grouping: position.lines) { $0.portfolio?.currencyCode ?? $0.currencyCode }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                SymbolBadge(symbol: position.symbol)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(position.name).font(.subheadline.bold())
+                    Text(hideBalances ? position.symbol : "\(position.symbol) · \(position.quantity.formatted(.number.precision(.fractionLength(0...6)))) titres")
+                        .font(.caption).foregroundStyle(AppTheme.secondaryText)
                 }
-                if lhs.estimatedAnnualDividendIncome != rhs.estimatedAnnualDividendIncome {
-                    return lhs.estimatedAnnualDividendIncome > rhs.estimatedAnnualDividendIncome
+                Spacer()
+                VStack(alignment: .trailing) {
+                    if hideBalances {
+                        Text("••••")
+                    } else {
+                        ForEach(values.keys.sorted(), id: \.self) { currency in
+                            Text((values[currency] ?? []).reduce(0.0) { $0 + $1.marketValueInPortfolioCurrency }.currency(currency))
+                        }
+                    }
+                }
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+            }
+            DisclosureGroup("Détail par portefeuille") {
+                ForEach(position.lines) { holding in
+                    HStack {
+                        Text(holding.portfolio?.name ?? holding.symbol)
+                        Spacer()
+                        if !hideBalances {
+                            Text(holding.quantity.formatted(.number.precision(.fractionLength(0...6))))
+                        }
+                        Button { editingHolding = holding } label: {
+                            Image(systemName: "pencil").frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Modifier \(holding.displayName)")
+                    }
+                    .font(.caption)
                 }
             }
-            return lhs.id.uuidString < rhs.id.uuidString
+            .font(.caption)
         }
     }
 
@@ -632,7 +684,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Principales positions")
                         .font(.headline)
-                    Text("\(sortedPositions.count) affichée\(sortedPositions.count > 1 ? "s" : "") sur \(holdings.filter { $0.quantity > 0 }.count)")
+                    Text("\(min(5, consolidatedPositions.count)) sur \(consolidatedPositions.count) titres")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
                 }
@@ -647,66 +699,24 @@ struct DashboardView: View {
                 .tint(AppTheme.accent)
             }
 
-            let positions = Array(sortedPositions.prefix(5))
-            ForEach(Array(positions.enumerated()), id: \.element.id) { index, holding in
-                HStack(spacing: 12) {
-                    SymbolBadge(symbol: holding.symbol)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(holding.displayName)
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                        Text(positionSubtitle(for: holding))
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.secondaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(
-                            hideBalances
-                                ? "••••"
-                                : holding.marketValueInPortfolioCurrency.currency(
-                                    holding.portfolio?.currencyCode ?? primaryCurrency
-                                )
-                        )
-                            .font(.subheadline.weight(.semibold))
-                        HStack(spacing: 7) {
-                            Text("Total \(holding.unrealizedGainPercent / 100, format: .percent.precision(.fractionLength(2)))")
-                                .foregroundStyle(holding.unrealizedGainPercent >= 0 ? AppTheme.positive : AppTheme.negative)
-                            Text("24 h \(holding.dailyChangePercent / 100, format: .percent.precision(.fractionLength(2)))")
-                                .foregroundStyle(holding.dailyChangePercent >= 0 ? AppTheme.positive : AppTheme.negative)
-                        }
-                        .font(.caption2.weight(.semibold))
-                        if holding.dividendYieldPercent > 0 {
-                            Text("Div. \(holding.dividendYieldPercent / 100, format: .percent.precision(.fractionLength(2))) · \(hideBalances ? "••••/an" : holding.estimatedAnnualDividendIncome.currency(holding.portfolio?.currencyCode ?? primaryCurrency) + "/an")")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AppTheme.accent)
-                                .lineLimit(1)
-                        } else {
-                            Text("Aucun dividende détecté")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.secondaryText)
-                        }
-                    }
-                    Button {
-                        editingHolding = holding
-                    } label: {
-                        Image(systemName: "pencil.circle")
-                            .font(.title3)
-                            .foregroundStyle(AppTheme.accent)
-                            .frame(width: 30, height: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Modifier le nom de \(holding.displayName)")
-                }
-
-                if index < positions.count - 1 {
-                    Divider()
-                        .overlay(AppTheme.secondaryText.opacity(0.12))
-                }
+            ForEach(consolidatedPositions.prefix(5)) { position in
+                consolidatedRow(position)
             }
-            Button("Voir toutes les positions") { openTab(.portfolios) }
-                .frame(minHeight: 44)
+            NavigationLink {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(consolidatedPositions) { position in
+                            consolidatedRow(position).appCard()
+                        }
+                    }
+                    .padding(AppTheme.spacing)
+                }
+                .background(AppTheme.background)
+                .navigationTitle("Toutes les positions")
+            } label: {
+                Label("Voir toutes les positions", systemImage: "list.bullet")
+                    .frame(minHeight: 44)
+            }
         }
         .appCard()
     }
