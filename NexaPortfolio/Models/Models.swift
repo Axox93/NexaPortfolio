@@ -161,6 +161,71 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum PortfolioPerformanceEngine {
+    struct Subperiod {
+        let openingAfterFlow: Double
+        let closingBeforeFlow: Double
+    }
+
+    struct CashFlow {
+        let date: Date
+        let amount: Double
+    }
+
+    static func timeWeightedReturn(_ periods: [Subperiod]) -> Double? {
+        guard !periods.isEmpty else { return nil }
+        var factor = 1.0
+        for period in periods {
+            guard period.openingAfterFlow.isFinite, period.openingAfterFlow > 0,
+                  period.closingBeforeFlow.isFinite, period.closingBeforeFlow >= 0 else { return nil }
+            factor *= period.closingBeforeFlow / period.openingAfterFlow
+        }
+        return factor.isFinite ? factor - 1 : nil
+    }
+
+    /// Accepts only dated flows with one sign change. The caller supplies the final valuation as a positive flow.
+    static func xirr(_ flows: [CashFlow]) -> Double? {
+        guard flows.allSatisfy({ $0.amount.isFinite && $0.date.timeIntervalSinceReferenceDate.isFinite }) else { return nil }
+        let grouped = Dictionary(grouping: flows, by: \.date)
+        let ordered = grouped.keys.sorted().compactMap { date -> CashFlow? in
+            let amount = (grouped[date] ?? []).reduce(0.0) { $0 + $1.amount }
+            return amount == 0 ? nil : CashFlow(date: date, amount: amount)
+        }
+        guard let first = ordered.first, let last = ordered.last, first.date < last.date,
+              first.amount < 0, last.amount > 0, ordered.allSatisfy({ $0.amount.isFinite }),
+              zip(ordered, ordered.dropFirst()).filter({ ($0.0.amount < 0) != ($0.1.amount < 0) }).count == 1
+        else { return nil }
+        let duration = last.date.timeIntervalSince(first.date) / (365 * 86_400)
+        let scale = ordered.map { abs($0.amount) }.max() ?? 1
+        func balance(_ logRate: Double) -> Double {
+            let anchor = logRate < 0 ? duration : 0
+            return ordered.reduce(0) { total, flow in
+                let years = flow.date.timeIntervalSince(first.date) / (365 * 86_400)
+                return total + flow.amount / scale * exp(-logRate * (years - anchor))
+            }
+        }
+        var lower = -20.0
+        var upper = 20.0
+        guard balance(lower) >= 0, balance(upper) <= 0 else { return nil }
+        for _ in 0..<90 {
+            let midpoint = (lower + upper) / 2
+            if balance(midpoint) > 0 { lower = midpoint } else { upper = midpoint }
+        }
+        return exp((lower + upper) / 2) - 1
+    }
+
+    static func maximumDrawdown(_ values: [Double]) -> Double? {
+        guard values.count >= 2, values.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        var peak = values[0]
+        var largestDecline = 0.0
+        for value in values {
+            peak = max(peak, value)
+            largestDecline = max(largestDecline, 1 - value / peak)
+        }
+        return largestDecline
+    }
+}
+
 enum DividendCalculationService {
     static func requiredCapital(monthlyGoal: Double, annualYield: Double) -> Double? {
         guard monthlyGoal.isFinite, monthlyGoal > 0, annualYield.isFinite, annualYield > 0 else { return nil }

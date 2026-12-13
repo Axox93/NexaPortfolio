@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 {
     printf 'import Foundation\n'
     sed -n '/^enum DividendCalculationService {$/,/^}$/p' NexaPortfolio/Models/Models.swift
+    sed -n '/^enum PortfolioPerformanceEngine {$/,/^}$/p' NexaPortfolio/Models/Models.swift
     cat <<'SWIFT'
 func near(_ actual: Double?, _ expected: Double, _ name: String) {
     guard let actual, abs(actual - expected) < 0.000001 else {
@@ -36,5 +37,21 @@ let taxedReinvestment = DividendCalculationService.project(initialCapital: 1000,
     annualYield: 0.12, reinvestment: 1, years: 1, taxRate: 0.25).first
 near(taxedReinvestment?.capital, 1000 * pow(1.0075, 12), "Réinvestissement net")
 print("Tests de calcul des dividendes réussis.")
+near(PortfolioPerformanceEngine.timeWeightedReturn([
+    .init(openingAfterFlow: 1000, closingBeforeFlow: 1100),
+    .init(openingAfterFlow: 1600, closingBeforeFlow: 1760)
+]), 0.21, "TWR avec apport")
+near(PortfolioPerformanceEngine.maximumDrawdown([100, 120, 90]), 0.25, "Drawdown")
+precondition(PortfolioPerformanceEngine.timeWeightedReturn([]) == nil)
+let start = Date(timeIntervalSince1970: 0)
+let half = start.addingTimeInterval(365 * 86_400 / 2)
+let end = start.addingTimeInterval(365 * 86_400)
+near(PortfolioPerformanceEngine.xirr([
+    .init(date: start, amount: -1000),
+    .init(date: half, amount: -100),
+    .init(date: end, amount: 1310)
+]), 0.21, "XIRR avec apport intermédiaire")
+precondition(PortfolioPerformanceEngine.xirr([.init(date: start, amount: -100), .init(date: end, amount: -50)]) == nil)
+print("Tests de performance réussis.")
 SWIFT
 } | swift -

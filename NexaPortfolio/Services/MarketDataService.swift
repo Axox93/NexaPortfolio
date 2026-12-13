@@ -383,7 +383,7 @@ final class MarketDataStore: ObservableObject {
                 portfolioCurrencyCode: portfolio.currencyCode,
                 since: date
             ), let rate = conversionRates[portfolio.currencyCode.uppercased()]
-            else { continue }
+            else { return nil }
 
             totalAmount += snapshot.amount * rate
             totalBasis += snapshot.basis * rate
