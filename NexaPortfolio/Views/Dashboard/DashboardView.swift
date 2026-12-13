@@ -19,6 +19,31 @@ private enum DashboardPositionSort: String, CaseIterable, Identifiable {
 }
 
 struct DashboardView: View {
+    let openTab: (NexaTab) -> Void
+    @State private var searching = false
+    @State private var searchResult: SymbolSearchResult?
+    @State private var detailResult: SymbolSearchResult?
+    @AppStorage("nexa.valuationHistory") private var valuationData = Data()
+    @State private var historyRange = "1A"
+    @State private var historySelection: Date?
+
+    private struct Valuation: Codable, Identifiable {
+        let date: Date
+        let amount: Double
+        let scope: String
+        var id: Date { date }
+    }
+
+    private var valuationScope: String {
+        ([primaryCurrency] + portfolios.map { $0.id.uuidString }.sorted()).joined(separator: "/")
+    }
+
+    private var valuations: [Valuation] {
+        (try? JSONDecoder().decode([Valuation].self, from: valuationData)) ?? []
+    }
+    @AppStorage("nexa.monthlyDividendGoal") private var monthlyGoal = 0.0
+    @State private var editingGoal = false
+    @State private var goalInput = ""
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var marketData: MarketDataStore
@@ -111,6 +136,7 @@ struct DashboardView: View {
             ScrollView {
                 LazyVStack(spacing: 18) {
                     heroCard
+                    valuationCard
 
                     if holdings.isEmpty {
                         EmptyStateView(
@@ -120,8 +146,9 @@ struct DashboardView: View {
                         )
                         .appCard()
                     } else {
-                        allocationCard
                         dividendIncomeCard
+                        goalCard
+                        portfolioList
                         positionsCard
                     }
 
@@ -132,7 +159,25 @@ struct DashboardView: View {
             }
             .refreshable { await refreshQuotes() }
         }
-        .navigationTitle("Nexa Portfolio")
+        .navigationTitle("Accueil")
+        .sheet(isPresented: $searching, onDismiss: {
+            detailResult = searchResult
+            searchResult = nil
+        }) {
+            SecuritySearchView { result in searchResult = result }
+        }
+        .navigationDestination(item: $detailResult) { result in
+            SearchQuoteDetail(result: result)
+        }
+        .alert("Objectif mensuel en \(primaryCurrency)", isPresented: $editingGoal) {
+            TextField("Montant", text: $goalInput).keyboardType(.decimalPad)
+            Button("Enregistrer") {
+                if let value = Double(goalInput.replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0 {
+                    monthlyGoal = value
+                }
+            }
+            Button("Annuler", role: .cancel) {}
+        }
         .task {
             await synchronizeTrading212IfNeeded()
             await synchronizeBoursoBankIfNeeded()
@@ -155,6 +200,9 @@ struct DashboardView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { searching = true } label: { Label("Rechercher un titre", systemImage: "magnifyingglass") }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     hideBalances.toggle()
@@ -275,17 +323,18 @@ struct DashboardView: View {
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label("Valeur totale", systemImage: "sparkles")
+                Label("Nexa · Valeur totale", systemImage: "chart.line.uptrend.xyaxis")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.secondaryText)
                 Spacer()
                 performanceSelection
             }
 
-            Text(hideBalances ? "••••••" : totalValue.currency(primaryCurrency))
-                .font(.system(size: 38, weight: .bold, design: .rounded))
+            Text(hideBalances ? "••••••" : (hasMixedCurrencies ? "Plusieurs devises" : totalValue.currency(primaryCurrency)))
+                .font(AppTheme.financialTitle)
                 .contentTransition(.numericText())
 
+            if !hideBalances {
             HStack(spacing: 24) {
                 if let displayedPerformance {
                     metric(
@@ -296,7 +345,14 @@ struct DashboardView: View {
                 } else {
                     unavailablePerformanceMetric
                 }
-                metric(title: "Non réalisé", value: totalGain, color: totalGain >= 0 ? AppTheme.positive : AppTheme.negative)
+                if !hasMixedCurrencies {
+                    metric(title: "Non réalisé", value: totalGain, color: totalGain >= 0 ? AppTheme.positive : AppTheme.negative)
+                }
+            }
+            }
+            if let date = holdings.compactMap(\.lastUpdated).max() {
+                Text("Dernier cours actualisé · \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(AppTheme.secondaryText)
             }
         }
         .padding(20)
@@ -426,7 +482,7 @@ struct DashboardView: View {
                 .tint(AppTheme.accent)
             }
 
-            let positions = sortedPositions
+            let positions = Array(sortedPositions.prefix(5))
             ForEach(Array(positions.enumerated()), id: \.element.id) { index, holding in
                 HStack(spacing: 12) {
                     SymbolBadge(symbol: holding.symbol)
@@ -484,6 +540,8 @@ struct DashboardView: View {
                         .overlay(AppTheme.secondaryText.opacity(0.12))
                 }
             }
+            Button("Voir toutes les positions") { openTab(.portfolios) }
+                .frame(minHeight: 44)
         }
         .appCard()
     }
@@ -502,7 +560,7 @@ struct DashboardView: View {
                     Text("Estimation annuelle")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
-                    Text(estimatedAnnualDividendIncome.currency(primaryCurrency))
+                    Text(hideBalances ? "••••" : (hasMixedCurrencies ? "Par portefeuille" : estimatedAnnualDividendIncome.currency(primaryCurrency)))
                         .font(.system(size: 28, weight: .bold, design: .rounded))
                         .foregroundStyle(AppTheme.positive)
                 }
@@ -530,11 +588,13 @@ struct DashboardView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
                         Spacer()
-                        Text(holding.estimatedAnnualDividendIncome.currency(holding.portfolio?.currencyCode ?? primaryCurrency))
+                        Text(hideBalances ? "••••" : holding.estimatedAnnualDividendIncome.currency(holding.portfolio?.currencyCode ?? primaryCurrency))
                             .font(.subheadline.monospacedDigit())
                     }
                 }
             }
+            Button("Voir tous les dividendes") { openTab(.dividends) }
+                .frame(minHeight: 44)
         }
         .appCard()
     }
@@ -550,7 +610,7 @@ struct DashboardView: View {
                     .foregroundStyle(AppTheme.secondaryText)
                     .padding(.vertical, 10)
             } else {
-                ForEach(transactions.prefix(5)) { transaction in
+                ForEach(transactions.prefix(3)) { transaction in
                     HStack(spacing: 12) {
                         Image(systemName: transaction.kind.systemImage)
                             .font(.subheadline.weight(.bold))
@@ -565,7 +625,7 @@ struct DashboardView: View {
                                 .foregroundStyle(AppTheme.secondaryText)
                         }
                         Spacer()
-                        Text(transaction.grossAmount.currency(transaction.currencyCode))
+                        Text(hideBalances ? "••••" : transaction.grossAmount.currency(transaction.currencyCode))
                             .font(.subheadline.monospacedDigit())
                     }
                 }
@@ -574,9 +634,118 @@ struct DashboardView: View {
         .appCard()
     }
 
+    private var hasMixedCurrencies: Bool {
+        Set(portfolios.map(\.currencyCode)).count > 1
+    }
+
+    private var portfolioList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Mes portefeuilles").font(.headline)
+            ForEach(portfolios) { portfolio in
+                NavigationLink {
+                    PortfolioView(initialPortfolioID: portfolio.id)
+                } label: {
+                    LabeledContent {
+                        Text(hideBalances ? "••••" : portfolio.totalValue.currency(portfolio.currencyCode))
+                            .monospacedDigit()
+                    } label: {
+                        Label(portfolio.name, systemImage: "briefcase")
+                        Text("\(portfolio.holdings.count) positions")
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+        }
+        .appCard()
+    }
+
+    private var goalCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Objectif de dividendes mensuels", systemImage: "target").font(.headline)
+            if monthlyGoal > 0 && !hideBalances && !hasMixedCurrencies {
+                let monthly = max(0, estimatedAnnualDividendIncome / 12)
+                Text("\(monthly.currency(primaryCurrency)) / \(monthlyGoal.currency(primaryCurrency))")
+                    .monospacedDigit()
+                ProgressView(value: min(monthly, monthlyGoal), total: monthlyGoal)
+                Text("Reste \(max(0, monthlyGoal - monthly).currency(primaryCurrency)) par mois")
+                    .font(.caption)
+            }
+            Button(monthlyGoal > 0 ? "Modifier l’objectif" : "Définir un objectif") {
+                goalInput = monthlyGoal > 0 && !hideBalances ? String(monthlyGoal) : ""
+                editingGoal = true
+            }
+            .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appCard()
+    }
+
     private func refreshQuotes() async {
         await marketData.refresh(holdings: holdings, watchlistItems: watchlistItems, context: modelContext)
+        recordValuation()
         await loadSelectedPerformance()
+    }
+
+    private func recordValuation() {
+        guard !hasMixedCurrencies, !holdings.isEmpty, totalValue.isFinite,
+              marketData.errorMessage == nil else { return }
+        let now = Date.now
+        guard holdings.allSatisfy({ holding in
+            holding.currentPrice > 0 && (holding.lastUpdated.map { now.timeIntervalSince($0) < 4 * 86_400 } ?? false)
+        }) else { return }
+        let latest = valuations.last { $0.scope == valuationScope }
+        if let latest, now.timeIntervalSince(latest.date) < 900 { return }
+        let sample = Valuation(date: now, amount: totalValue, scope: valuationScope)
+        if let encoded = try? JSONEncoder().encode(Array((valuations + [sample]).suffix(20_000))) {
+            valuationData = encoded
+        }
+    }
+
+    private var valuationCard: some View {
+        let days = ["1J": 1, "1S": 7, "1M": 30, "3M": 90, "6M": 180, "1A": 365]
+        let cutoff = days[historyRange].map { Date.now.addingTimeInterval(-Double($0) * 86_400) } ?? .distantPast
+        let points = valuations.filter { $0.scope == valuationScope && $0.date >= cutoff }
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Historique de valorisation").font(.headline)
+            if hideBalances {
+                Label("Montants masqués", systemImage: "eye.slash")
+                    .foregroundStyle(AppTheme.secondaryText)
+            } else if points.count < 2 || hasMixedCurrencies {
+                Text(hasMixedCurrencies
+                     ? "La courbe consolidée nécessite une devise commune."
+                     : "Nexa enregistre la valeur lors des prochaines actualisations. La courbe apparaîtra dès que deux relevés seront disponibles sur cette période.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.secondaryText)
+            } else {
+                let selected = historySelection.flatMap { date in
+                    points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+                }
+                if let selected {
+                    LabeledContent(selected.date.formatted(date: .abbreviated, time: .shortened), value: selected.amount.currency(primaryCurrency))
+                        .font(.caption.monospacedDigit())
+                }
+                Chart {
+                    ForEach(points) { point in
+                        LineMark(x: .value("Date", point.date), y: .value("Valeur", point.amount))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                    if let selected {
+                        RuleMark(x: .value("Date sélectionnée", selected.date))
+                            .foregroundStyle(AppTheme.secondaryText)
+                    }
+                }
+                .chartXSelection(value: $historySelection)
+                .chartYScale(domain: .automatic(includesZero: false))
+                .frame(height: 180)
+            }
+            Picker("Période de valorisation", selection: $historyRange) {
+                ForEach(["1J", "1S", "1M", "3M", "6M", "1A", "Tout"], id: \.self) { Text($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: historyRange) { historySelection = nil }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appCard()
     }
 
     private func positionSubtitle(for holding: Holding) -> String {
@@ -605,5 +774,33 @@ struct DashboardView: View {
             $0 + $1.currentPrice + $1.quantity + $1.purchasePrice
         }
         return "\(performancePeriodRawValue)-\(transactions.count)-\(positionSignature)"
+    }
+}
+
+private struct SearchQuoteDetail: View {
+    let result: SymbolSearchResult
+    @EnvironmentObject private var marketData: MarketDataStore
+    @State private var quote: MarketQuote?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let quote {
+                SecurityDetailView(symbol: result.symbol, displayName: result.displayName,
+                    currentPrice: quote.price, previousClose: quote.previousClose, currencyCode: quote.currencyCode,
+                    annualDividendPerShare: quote.annualDividendPerShare, dividendYieldPercent: quote.dividendYieldPercent,
+                    lastDividendPerShare: quote.lastDividendPerShare, lastDividendDate: quote.lastDividendDate,
+                    nextDividendDate: quote.nextDividendDate, nextDividendDateIsEstimated: quote.nextDividendDateIsEstimated,
+                    dividendPaymentsLastTwelveMonths: quote.dividendPaymentsLastTwelveMonths)
+            } else if failed {
+                ContentUnavailableView("Cours indisponible", systemImage: "chart.line.uptrend.xyaxis")
+            } else {
+                ProgressView("Chargement du cours…")
+            }
+        }
+        .task {
+            do { quote = try await marketData.quote(for: result.symbol) }
+            catch { failed = true }
+        }
     }
 }

@@ -109,6 +109,7 @@ struct DividendsView: View {
     @Query(sort: \TradeTransaction.date, order: .reverse) private var transactions: [TradeTransaction]
 
     @AppStorage("hideBalances") private var hideBalances = false
+    @State private var selectedForecastMonth: Date?
     @AppStorage("dividends.historyPeriod") private var historyPeriodRawValue = DividendHistoryPeriod.sixMonths.rawValue
 
     private var historyPeriod: DividendHistoryPeriod {
@@ -291,11 +292,12 @@ struct DividendsView: View {
                             x: .value("Mois de détachement", point.month, unit: .month),
                             y: .value("Montant estimé", point.amount)
                         )
-                        .foregroundStyle(AppTheme.accent)
+                        .foregroundStyle(AppTheme.accent.opacity(0.65))
                         .cornerRadius(3)
                         .accessibilityLabel(point.month.formatted(.dateTime.month(.wide).year()))
                         .accessibilityValue(point.amount.currency(section.currencyCode))
                     }
+                    .chartXSelection(value: $selectedForecastMonth)
                     .chartXAxis {
                         AxisMarks(values: section.points.map(\.month)) { value in
                             AxisValueLabel {
@@ -309,6 +311,11 @@ struct DividendsView: View {
                         }
                     }
                     .frame(height: 190)
+                    if let selectedForecastMonth,
+                       let point = section.points.first(where: { Calendar.current.isDate($0.month, equalTo: selectedForecastMonth, toGranularity: .month) }) {
+                        LabeledContent(point.month.formatted(.dateTime.month(.wide).year()), value: point.amount.currency(section.currencyCode))
+                            .font(.subheadline.monospacedDigit())
+                    }
                     ScrollView(.horizontal) {
                         HStack(spacing: 12) {
                             ForEach(section.points) { point in

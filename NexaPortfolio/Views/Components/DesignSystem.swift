@@ -4,6 +4,7 @@ import UIKit
 enum AppAppearance: String, CaseIterable, Identifiable {
     case light
     case dark
+    case system
 
     var id: String { rawValue }
 
@@ -11,13 +12,15 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         switch self {
         case .light: "Jour"
         case .dark: "Nuit"
+        case .system: "Système"
         }
     }
 
-    var colorScheme: ColorScheme {
+    var colorScheme: ColorScheme? {
         switch self {
         case .light: .light
         case .dark: .dark
+        case .system: nil
         }
     }
 }
@@ -100,25 +103,26 @@ struct PerformancePeriodMenu: View {
 }
 
 enum AppTheme {
+    static let spacing: CGFloat = 16
+    static let radius: CGFloat = 20
+    static let financialTitle = Font.largeTitle.bold().monospacedDigit()
+
     static let background = adaptive(
-        light: UIColor(red: 0.955, green: 0.970, blue: 0.985, alpha: 1),
-        dark: UIColor(red: 0.035, green: 0.055, blue: 0.095, alpha: 1)
+        light: rgb(0xF3F5F7),
+        dark: rgb(0x101619)
     )
     static let card = adaptive(
         light: .white,
-        dark: UIColor(red: 0.07, green: 0.095, blue: 0.15, alpha: 1)
+        dark: rgb(0x1C2529)
     )
     static let raisedCard = adaptive(
         light: UIColor(red: 0.925, green: 0.945, blue: 0.970, alpha: 1),
         dark: UIColor(red: 0.095, green: 0.125, blue: 0.19, alpha: 1)
     )
-    static let heroStart = adaptive(
-        light: UIColor(red: 0.82, green: 0.96, blue: 0.92, alpha: 1),
-        dark: UIColor(red: 0.10, green: 0.25, blue: 0.31, alpha: 1)
-    )
+    static let heroStart = card
     static let accent = adaptive(
-        light: UIColor(red: 0.02, green: 0.53, blue: 0.40, alpha: 1),
-        dark: UIColor(red: 0.31, green: 0.85, blue: 0.72, alpha: 1)
+        light: rgb(0x087552),
+        dark: rgb(0x39D4A1)
     )
     static let accentBlue = adaptive(
         light: UIColor(red: 0.12, green: 0.40, blue: 0.86, alpha: 1),
@@ -132,7 +136,7 @@ enum AppTheme {
         light: UIColor(red: 0.82, green: 0.12, blue: 0.18, alpha: 1),
         dark: UIColor(red: 1.0, green: 0.38, blue: 0.42, alpha: 1)
     )
-    static let primaryText = adaptive(light: .black, dark: .white)
+    static let primaryText = adaptive(light: rgb(0x10251F), dark: rgb(0xF5F8F7))
     static let secondaryText = adaptive(
         light: UIColor.black.withAlphaComponent(0.58),
         dark: UIColor.white.withAlphaComponent(0.62)
@@ -151,6 +155,12 @@ enum AppTheme {
         Color(red: 0.34, green: 0.78, blue: 0.98)
     ]
 
+    private static func rgb(_ hex: Int) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 255) / 255,
+                green: CGFloat((hex >> 8) & 255) / 255,
+                blue: CGFloat(hex & 255) / 255, alpha: 1)
+    }
+
     private static func adaptive(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark ? dark : light
@@ -161,10 +171,10 @@ enum AppTheme {
 struct CardModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .padding(16)
-            .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(AppTheme.spacing)
+            .background(AppTheme.card, in: RoundedRectangle(cornerRadius: AppTheme.radius))
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: AppTheme.radius)
                     .stroke(AppTheme.border, lineWidth: 1)
             }
     }

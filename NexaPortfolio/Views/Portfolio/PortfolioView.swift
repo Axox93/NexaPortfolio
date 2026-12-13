@@ -17,6 +17,11 @@ struct PortfolioView: View {
     @State private var holdingPendingDeletion: Holding?
     @State private var historicalPerformance: PortfolioPerformanceSnapshot?
     @State private var isLoadingPerformance = false
+    @State private var positionQuery = ""
+
+    init(initialPortfolioID: UUID? = nil) {
+        _selectedPortfolioID = State(initialValue: initialPortfolioID)
+    }
 
     private var selectedPortfolio: Portfolio? {
         portfolios.first { $0.id == selectedPortfolioID } ?? portfolios.first
@@ -58,7 +63,8 @@ struct PortfolioView: View {
                 )
             }
         }
-        .navigationTitle("Portefeuille")
+        .navigationTitle("Portefeuilles")
+        .searchable(text: $positionQuery, prompt: "Nom ou ticker")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -336,7 +342,12 @@ struct PortfolioView: View {
     }
 
     private func holdingsCard(_ portfolio: Portfolio) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let query = positionQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let positions = portfolio.holdings.filter {
+            query.isEmpty || $0.symbol.localizedCaseInsensitiveContains(query)
+                || $0.displayName.localizedCaseInsensitiveContains(query)
+        }.sorted { $0.marketValueInPortfolioCurrency > $1.marketValueInPortfolioCurrency }
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Positions")
                     .font(.headline)
@@ -365,9 +376,12 @@ struct PortfolioView: View {
                     message: "Touche + pour enregistrer ton premier achat."
                 )
             } else {
-                ForEach(portfolio.holdings.sorted { $0.marketValue > $1.marketValue }) { holding in
+                if positions.isEmpty {
+                    Text("Aucune position correspondant à la recherche.").font(.subheadline)
+                }
+                ForEach(positions) { holding in
                     holdingRow(holding)
-                    if holding.id != portfolio.holdings.sorted(by: { $0.marketValue > $1.marketValue }).last?.id {
+                    if holding.id != positions.last?.id {
                         Divider().overlay(AppTheme.border)
                     }
                 }
