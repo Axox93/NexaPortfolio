@@ -48,10 +48,39 @@ struct DashboardView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var marketData: MarketDataStore
 
-    @Query(sort: \Portfolio.createdAt) private var portfolios: [Portfolio]
-    @Query(sort: \Holding.symbol) private var holdings: [Holding]
+    @Query(sort: \Portfolio.createdAt) private var allPortfolios: [Portfolio]
+    @Query(sort: \Holding.symbol) private var allHoldings: [Holding]
     @Query(sort: \WatchlistItem.addedAt) private var watchlistItems: [WatchlistItem]
-    @Query(sort: \TradeTransaction.date, order: .reverse) private var transactions: [TradeTransaction]
+    @Query(sort: \TradeTransaction.date, order: .reverse) private var allTransactions: [TradeTransaction]
+    @AppStorage("nexa.home.portfolios") private var selectedIDs = ""
+    @AppStorage("nexa.home.order") private var sectionOrder = "history,income,goal,portfolios,positions,activity"
+    @AppStorage("nexa.home.hidden") private var hiddenSections = ""
+    @State private var customizingHome = false
+
+    private let sectionNames = [
+        "history": "Valorisation", "income": "Dividendes", "goal": "Objectif mensuel",
+        "portfolios": "Mes portefeuilles", "positions": "Positions", "activity": "Activité récente"
+    ]
+
+    private var orderedSections: [String] {
+        sectionOrder.split(separator: ",").map(String.init).filter { sectionNames[$0] != nil }
+    }
+
+    private var portfolios: [Portfolio] {
+        let ids = Set(selectedIDs.split(separator: ",").map(String.init))
+        let matches = allPortfolios.filter { ids.contains($0.id.uuidString) }
+        return matches.isEmpty ? allPortfolios : matches
+    }
+
+    private var holdings: [Holding] {
+        let ids = Set(portfolios.map(\.id))
+        return allHoldings.filter { $0.portfolio.map { ids.contains($0.id) } ?? false }
+    }
+
+    private var transactions: [TradeTransaction] {
+        let ids = Set(portfolios.map(\.id))
+        return allTransactions.filter { $0.portfolio.map { ids.contains($0.id) } ?? false }
+    }
 
     @AppStorage("hideBalances") private var hideBalances = false
     @AppStorage("refreshOnLaunch") private var refreshOnLaunch = true
@@ -136,23 +165,12 @@ struct DashboardView: View {
             ScrollView {
                 LazyVStack(spacing: 18) {
                     heroCard
-                    valuationCard
-
-                    if holdings.isEmpty {
-                        EmptyStateView(
-                            icon: "chart.pie.fill",
-                            title: "Ton portefeuille est prêt",
-                            message: "Ajoute une première transaction pour voir la répartition et les performances."
-                        )
-                        .appCard()
-                    } else {
-                        dividendIncomeCard
-                        goalCard
-                        portfolioList
-                        positionsCard
+                    scopeMenu
+                    ForEach(orderedSections.filter { !hiddenSections.split(separator: ",").contains(Substring($0)) }, id: \.self) { section in
+                        homeSection(section)
                     }
-
-                    recentActivityCard
+                    Button("Personnaliser mon accueil") { customizingHome = true }
+                        .frame(minHeight: 44)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 28)
@@ -160,6 +178,36 @@ struct DashboardView: View {
             .refreshable { await refreshQuotes() }
         }
         .navigationTitle("Accueil")
+        .sheet(isPresented: $customizingHome) {
+            NavigationStack {
+                List {
+                    ForEach(orderedSections, id: \.self) { section in
+                        Toggle(sectionNames[section] ?? section, isOn: Binding(
+                            get: { !hiddenSections.split(separator: ",").contains(Substring(section)) },
+                            set: { visible in
+                                var hidden = Set(hiddenSections.split(separator: ",").map(String.init))
+                                if visible { hidden.remove(section) } else { hidden.insert(section) }
+                                hiddenSections = hidden.sorted().joined(separator: ",")
+                            }
+                        ))
+                    }
+                    .onMove { from, to in
+                        var order = orderedSections
+                        order.move(fromOffsets: from, toOffset: to)
+                        sectionOrder = order.joined(separator: ",")
+                    }
+                    Button("Restaurer la disposition par défaut") {
+                        sectionOrder = "history,income,goal,portfolios,positions,activity"
+                        hiddenSections = ""
+                    }
+                }
+                .navigationTitle("Personnaliser")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Fermer") { customizingHome = false } }
+                    ToolbarItem(placement: .primaryAction) { EditButton() }
+                }
+            }
+        }
         .sheet(isPresented: $searching, onDismiss: {
             detailResult = searchResult
             searchResult = nil
@@ -238,6 +286,46 @@ struct DashboardView: View {
         }
     }
 
+    @ViewBuilder
+    private func homeSection(_ section: String) -> some View {
+        switch section {
+        case "history": valuationCard
+        case "income": dividendIncomeCard
+        case "goal": goalCard
+        case "portfolios": portfolioList
+        case "positions": positionsCard
+        case "activity": recentActivityCard
+        default: EmptyView()
+        }
+    }
+
+    private var scopeMenu: some View {
+        Menu {
+            Button("Tous les portefeuilles") { selectedIDs = "" }
+            Section("Un portefeuille") {
+                ForEach(allPortfolios) { portfolio in
+                    Button(portfolio.name) { selectedIDs = portfolio.id.uuidString }
+                }
+            }
+            Section("Sélection personnalisée") {
+                ForEach(allPortfolios) { portfolio in
+                    let id = portfolio.id.uuidString
+                    Toggle(portfolio.name, isOn: Binding(
+                        get: { selectedIDs.split(separator: ",").contains(Substring(id)) },
+                        set: { included in
+                            var ids = Set(selectedIDs.split(separator: ",").map(String.init))
+                            if included { ids.insert(id) } else { ids.remove(id) }
+                            selectedIDs = ids.sorted().joined(separator: ",")
+                        }
+                    ))
+                }
+            }
+        } label: {
+            Label(selectedIDs.isEmpty ? "Tous les portefeuilles" : "\(portfolios.count) portefeuille(s)", systemImage: "line.3.horizontal.decrease")
+                .frame(minHeight: 44)
+        }
+    }
+
     @MainActor
     private func synchronizeBoursoBankIfNeeded() async {
         guard boursoBankAutoSync, !boursoBankSyncInProgress,
@@ -252,7 +340,7 @@ struct DashboardView: View {
         let lastSyncTimestamp = defaults.double(forKey: lastSyncKey)
         guard Date.now.timeIntervalSince1970 - lastSyncTimestamp >= 15 * 60,
               let portfolioID = defaults.string(forKey: portfolioKey),
-              let portfolio = portfolios.first(where: { $0.id.uuidString == portfolioID })
+              let portfolio = allPortfolios.first(where: { $0.id.uuidString == portfolioID })
         else { return }
         guard await BoursoBankSyncGate.shared.acquire() else { return }
 
@@ -292,7 +380,7 @@ struct DashboardView: View {
         let lastSyncTimestamp = defaults.double(forKey: lastSyncKey)
         guard Date.now.timeIntervalSince1970 - lastSyncTimestamp >= 15 * 60,
               let portfolioID = defaults.string(forKey: portfolioKey),
-              let portfolio = portfolios.first(where: { $0.id.uuidString == portfolioID })
+              let portfolio = allPortfolios.first(where: { $0.id.uuidString == portfolioID })
         else { return }
         guard await Trading212SyncGate.shared.acquire() else { return }
 
@@ -681,7 +769,7 @@ struct DashboardView: View {
     }
 
     private func refreshQuotes() async {
-        await marketData.refresh(holdings: holdings, watchlistItems: watchlistItems, context: modelContext)
+        await marketData.refresh(holdings: allHoldings, watchlistItems: watchlistItems, context: modelContext)
         recordValuation()
         await loadSelectedPerformance()
     }
@@ -773,7 +861,7 @@ struct DashboardView: View {
         let positionSignature = holdings.reduce(0) {
             $0 + $1.currentPrice + $1.quantity + $1.purchasePrice
         }
-        return "\(performancePeriodRawValue)-\(transactions.count)-\(positionSignature)"
+        return "\(valuationScope)-\(performancePeriodRawValue)-\(transactions.count)-\(positionSignature)"
     }
 }
 

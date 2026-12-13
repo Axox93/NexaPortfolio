@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SecurityDetailView: View {
+    @AppStorage("hideBalances") private var hideBalances = false
     let symbol: String
     let displayName: String
     let currentPrice: Double
@@ -50,14 +51,18 @@ struct SecurityDetailView: View {
 
             ScrollView {
                 VStack(spacing: 18) {
-                    priceCard
-                    if quantity != nil {
-                        positionCard
+                    if hideBalances {
+                        Label("Données financières masquées", systemImage: "eye.slash").appCard()
+                    } else {
+                        priceCard
+                        if quantity != nil {
+                            positionCard
+                        }
+                        dividendCard
+                        nextDividendCard
+                        analystSection
+                        calculationNote
                     }
-                    dividendCard
-                    nextDividendCard
-                    analystSection
-                    calculationNote
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 30)

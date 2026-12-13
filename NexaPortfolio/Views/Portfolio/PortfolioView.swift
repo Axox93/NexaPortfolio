@@ -18,6 +18,23 @@ struct PortfolioView: View {
     @State private var historicalPerformance: PortfolioPerformanceSnapshot?
     @State private var isLoadingPerformance = false
     @State private var positionQuery = ""
+    @AppStorage("hideBalances") private var hideBalances = false
+    @State private var positionSort: PositionSort = .value
+    @State private var currencyFilter = ""
+    @State private var showFullHistory = false
+
+    private enum PositionSort: String, CaseIterable {
+        case value = "Valeur"
+        case performance = "Performance"
+        case dividends = "Dividendes"
+        case yield = "Rendement"
+        case name = "Nom"
+        case purchase = "Premier achat"
+    }
+
+    private func visibleAmount(_ amount: Double, currency: String) -> String {
+        hideBalances ? "••••" : amount.currency(currency)
+    }
 
     init(initialPortfolioID: UUID? = nil) {
         _selectedPortfolioID = State(initialValue: initialPortfolioID)
@@ -201,7 +218,7 @@ struct PortfolioView: View {
                     Text("Valeur actuelle")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
-                    Text(portfolio.totalValue.currency(portfolio.currencyCode))
+                    Text(visibleAmount(portfolio.totalValue, currency: portfolio.currencyCode))
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                 }
                 Spacer()
@@ -211,13 +228,13 @@ struct PortfolioView: View {
             Divider().overlay(AppTheme.border)
 
             HStack {
-                summaryMetric("Investi", portfolio.costBasis.currency(portfolio.currencyCode))
+                summaryMetric("Investi", visibleAmount(portfolio.costBasis, currency: portfolio.currencyCode))
                 Spacer()
-                summaryMetric("Liquidités", portfolio.cashBalance.currency(portfolio.currencyCode))
+                summaryMetric("Liquidités", visibleAmount(portfolio.cashBalance, currency: portfolio.currencyCode))
                 Spacer()
                 summaryMetric(
                     "Non réalisé",
-                    portfolio.unrealizedGain.currency(portfolio.currencyCode),
+                    visibleAmount(portfolio.unrealizedGain, currency: portfolio.currencyCode),
                     color: portfolio.unrealizedGain >= 0 ? AppTheme.positive : AppTheme.negative
                 )
             }
@@ -303,7 +320,7 @@ struct PortfolioView: View {
                     Text("Estimation annuelle")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
-                    Text(annualIncome.currency(portfolio.currencyCode))
+                    Text(visibleAmount(annualIncome, currency: portfolio.currencyCode))
                         .font(.title2.weight(.bold))
                         .foregroundStyle(AppTheme.positive)
                 }
@@ -312,7 +329,7 @@ struct PortfolioView: View {
                     Text("Moyenne mensuelle")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
-                    Text(monthlyAverage.currency(portfolio.currencyCode))
+                    Text(visibleAmount(monthlyAverage, currency: portfolio.currencyCode))
                         .font(.subheadline.weight(.bold))
                 }
             }
@@ -332,7 +349,7 @@ struct PortfolioView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
                         Spacer()
-                        Text(holding.estimatedAnnualDividendIncome.currency(portfolio.currencyCode))
+                        Text(visibleAmount(holding.estimatedAnnualDividendIncome, currency: portfolio.currencyCode))
                             .font(.subheadline.monospacedDigit())
                     }
                 }
@@ -343,10 +360,22 @@ struct PortfolioView: View {
 
     private func holdingsCard(_ portfolio: Portfolio) -> some View {
         let query = positionQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let purchases = Dictionary(grouping: portfolio.transactions.filter { $0.kind == .buy }, by: \.symbol)
+            .mapValues { $0.map(\.date).min() ?? .distantFuture }
         let positions = portfolio.holdings.filter {
-            query.isEmpty || $0.symbol.localizedCaseInsensitiveContains(query)
-                || $0.displayName.localizedCaseInsensitiveContains(query)
-        }.sorted { $0.marketValueInPortfolioCurrency > $1.marketValueInPortfolioCurrency }
+            (currencyFilter.isEmpty || $0.currencyCode == currencyFilter) &&
+                (query.isEmpty || $0.symbol.localizedCaseInsensitiveContains(query)
+                    || $0.displayName.localizedCaseInsensitiveContains(query))
+        }.sorted { lhs, rhs in
+            switch positionSort {
+            case .value: lhs.marketValueInPortfolioCurrency > rhs.marketValueInPortfolioCurrency
+            case .performance: lhs.unrealizedGainPercent > rhs.unrealizedGainPercent
+            case .dividends: lhs.estimatedAnnualDividendIncome > rhs.estimatedAnnualDividendIncome
+            case .yield: lhs.dividendYieldPercent > rhs.dividendYieldPercent
+            case .name: lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+            case .purchase: (purchases[lhs.symbol] ?? .distantFuture) < (purchases[rhs.symbol] ?? .distantFuture)
+            }
+        }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Positions")
@@ -369,6 +398,18 @@ struct PortfolioView: View {
                 .foregroundStyle(AppTheme.accent)
             }
 
+            HStack {
+                Picker("Trier", selection: $positionSort) {
+                    ForEach(PositionSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Spacer()
+                Picker("Devise", selection: $currencyFilter) {
+                    Text("Toutes les devises").tag("")
+                    ForEach(Array(Set(portfolio.holdings.map(\.currencyCode))).sorted(), id: \.self) { Text($0).tag($0) }
+                }
+            }
+            .pickerStyle(.menu)
+            .frame(minHeight: 44)
             if portfolio.holdings.isEmpty {
                 EmptyStateView(
                     icon: "plus.forwardslash.minus",
@@ -418,7 +459,7 @@ struct PortfolioView: View {
                         Text(holding.displayName)
                             .font(.subheadline.weight(.bold))
                             .lineLimit(1)
-                        Text("\(holding.symbol) · \(holding.quantity.formatted(.number.precision(.fractionLength(0...4)))) titres · PRU \(holding.purchasePrice.currency(holding.currencyCode))")
+                        Text(hideBalances ? holding.symbol : "\(holding.symbol) · \(holding.quantity.formatted(.number.precision(.fractionLength(0...4)))) titres · PRU \(holding.purchasePrice.currency(holding.currencyCode))")
                             .font(.caption)
                             .foregroundStyle(AppTheme.secondaryText)
                             .lineLimit(1)
@@ -426,7 +467,7 @@ struct PortfolioView: View {
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text(holding.marketValue.currency(holding.currencyCode))
+                        Text(visibleAmount(holding.marketValue, currency: holding.currencyCode))
                             .font(.subheadline.weight(.semibold))
                         Text(holding.unrealizedGainPercent / 100, format: .percent.precision(.fractionLength(2)))
                             .font(.caption.weight(.semibold))
@@ -464,9 +505,8 @@ struct PortfolioView: View {
                     .font(.headline)
                 Spacer()
                 if portfolio.transactions.count > 20 {
-                    Text("20 dernières")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.secondaryText)
+                    Button(showFullHistory ? "20 dernières" : "Tout voir") { showFullHistory.toggle() }
+                        .font(.caption).frame(minHeight: 44)
                 }
             }
 
@@ -476,7 +516,7 @@ struct PortfolioView: View {
                     .foregroundStyle(AppTheme.secondaryText)
                     .padding(.vertical, 12)
             } else {
-                ForEach(portfolio.transactions.sorted { $0.date > $1.date }.prefix(20)) { transaction in
+                ForEach(portfolio.transactions.sorted { $0.date > $1.date }.prefix(showFullHistory ? portfolio.transactions.count : 20)) { transaction in
                     HStack(spacing: 12) {
                         Image(systemName: transaction.kind.systemImage)
                             .foregroundStyle(AppTheme.accent)
@@ -500,7 +540,7 @@ struct PortfolioView: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 3) {
-                            Text(transaction.grossAmount.currency(transaction.currencyCode))
+                            Text(visibleAmount(transaction.grossAmount, currency: transaction.currencyCode))
                                 .font(.subheadline.monospacedDigit())
                             Menu {
                                 Button("Supprimer", systemImage: "trash", role: .destructive) {
