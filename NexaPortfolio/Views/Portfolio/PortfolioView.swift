@@ -21,6 +21,7 @@ struct PortfolioView: View {
     @AppStorage("hideBalances") private var hideBalances = false
     @State private var positionSort: PositionSort = .value
     @State private var currencyFilter = ""
+    @State private var sourceFilter = ""
     @State private var showFullHistory = false
     @State private var showConsolidated = true
 
@@ -388,8 +389,17 @@ struct PortfolioView: View {
         let query = positionQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let purchases = Dictionary(grouping: portfolio.transactions.filter { $0.kind == .buy }, by: \.symbol)
             .mapValues { $0.map(\.date).min() ?? .distantFuture }
+        let sources = Dictionary(grouping: portfolio.transactions.filter { $0.kind == .buy }, by: \.symbol)
+            .mapValues { Set($0.map { sourceName($0.externalSource) }) }
+        let positionSources = Dictionary(uniqueKeysWithValues: portfolio.holdings.map { holding in
+            let labels = holding.externalSource.map { Set([sourceName($0)]) }
+                ?? sources[holding.symbol] ?? Set(["Non renseignée"])
+            return (holding.id, labels)
+        })
+        let availableSources = Set(positionSources.values.flatMap { $0 }).sorted()
         let positions = portfolio.holdings.filter {
             (currencyFilter.isEmpty || $0.currencyCode == currencyFilter) &&
+                (sourceFilter.isEmpty || positionSources[$0.id]?.contains(sourceFilter) == true) &&
                 (query.isEmpty || $0.symbol.localizedCaseInsensitiveContains(query)
                     || $0.displayName.localizedCaseInsensitiveContains(query))
         }.sorted { lhs, rhs in
@@ -433,6 +443,10 @@ struct PortfolioView: View {
                     Text("Toutes les devises").tag("")
                     ForEach(Array(Set(portfolio.holdings.map(\.currencyCode))).sorted(), id: \.self) { Text($0).tag($0) }
                 }
+                Picker("Source", selection: $sourceFilter) {
+                    Text("Toutes les sources").tag("")
+                    ForEach(availableSources, id: \.self) { Text($0).tag($0) }
+                }
             }
             .pickerStyle(.menu)
             .frame(minHeight: 44)
@@ -455,6 +469,18 @@ struct PortfolioView: View {
             }
         }
         .appCard()
+    }
+
+    private func sourceName(_ source: String?) -> String {
+        guard let source else { return "Saisie manuelle" }
+        switch source.split(separator: ":").first?.lowercased() {
+        case "boursobank": return "BoursoBank"
+        case "trading212": return "Trading 212"
+        case "degiro": return "DEGIRO"
+        case "traderepublic": return "Trade Republic"
+        case "revolut": return "Revolut"
+        default: return "Autre import"
+        }
     }
 
     private func holdingRow(_ holding: Holding) -> some View {

@@ -56,14 +56,47 @@ struct DashboardView: View {
     @AppStorage("nexa.home.order") private var sectionOrder = "history,income,goal,portfolios,positions,activity"
     @AppStorage("nexa.home.hidden") private var hiddenSections = ""
     @State private var customizingHome = false
+    @AppStorage("nexa.home.hiddenMetrics") private var hiddenMetrics = ""
+    @State private var metricDetail: HomeMetric?
+
+    private struct HomeMetric: Identifiable {
+        let title: String
+        let value: String
+        let explanation: String
+        var id: String { title }
+    }
+
+    private var homeMetrics: [HomeMetric] {
+        func amount(_ value: Double) -> String {
+            hasMixedCurrencies ? "Par devise" : value.currency(primaryCurrency)
+        }
+        let received = transactions.filter { $0.kind == .dividend && $0.date <= .now }
+        let receivedCurrencies = Set(received.map(\.currencyCode))
+        let receivedValue = receivedCurrencies.sorted().map { currency in
+            received.filter { $0.currencyCode == currency }
+                .reduce(0.0) { $0 + $1.grossAmount - $1.fees }.currency(currency)
+        }.joined(separator: " · ")
+        return [
+            HomeMetric(title: "Coût des positions", value: amount(portfolios.reduce(0) { $0 + $1.costBasis }), explanation: "Coût des titres encore détenus, calculé avec leur prix de revient. Le capital net investi nécessite un historique des apports, retraits et transferts."),
+            HomeMetric(title: "Performance totale", value: selectedPerformancePeriod == .sinceInception ? (displayedPerformance.map { amount($0.amount) } ?? "Indisponible") : "Voir Depuis le début", explanation: "Choisis Depuis le début dans le sélecteur de performance. Le résultat dépend de la couverture de l’historique importé."),
+            HomeMetric(title: "Plus-value latente", value: amount(totalGain), explanation: "Valeur actuelle des positions ouvertes moins leur coût."),
+            HomeMetric(title: "Plus-value réalisée", value: "Indisponible", explanation: "Une mesure consolidée nécessite de connaître le prix de revient des titres vendus et de pouvoir rapprocher les transferts."),
+            HomeMetric(title: "Dividendes reçus", value: receivedValue.isEmpty ? "Aucun enregistrement" : receivedValue, explanation: "Dividendes enregistrés, nets des frais saisis, regroupés par devise de transaction."),
+            HomeMetric(title: "Dividendes annualisés", value: holdings.isEmpty ? "Indisponible" : amount(estimatedAnnualDividendIncome), explanation: "Montants des douze derniers mois par titre, appliqués aux quantités détenues aujourd’hui."),
+            HomeMetric(title: "Rendement actuel", value: holdings.isEmpty || hasMixedCurrencies ? "Indisponible" : (portfolioDividendYieldPercent / 100).formatted(.percent.precision(.fractionLength(2))), explanation: "Dividendes annualisés rapportés à la valeur de marché des positions."),
+            HomeMetric(title: "Moyenne mensuelle", value: holdings.isEmpty ? "Indisponible" : amount(estimatedAnnualDividendIncome / 12), explanation: "Estimation annualisée divisée par douze. Les détachements peuvent être répartis de façon irrégulière.")
+        ]
+    }
 
     private let sectionNames = [
         "history": "Valorisation", "income": "Dividendes", "goal": "Objectif mensuel",
-        "portfolios": "Mes portefeuilles", "positions": "Positions", "activity": "Activité récente"
+        "portfolios": "Mes portefeuilles", "positions": "Positions", "activity": "Activité récente",
+        "metrics": "Indicateurs financiers"
     ]
 
     private var orderedSections: [String] {
-        sectionOrder.split(separator: ",").map(String.init).filter { sectionNames[$0] != nil }
+        let order = sectionOrder.split(separator: ",").map(String.init).filter { sectionNames[$0] != nil }
+        return order.contains("metrics") ? order : ["metrics"] + order
     }
 
     private var portfolios: [Portfolio] {
@@ -196,9 +229,22 @@ struct DashboardView: View {
                         order.move(fromOffsets: from, toOffset: to)
                         sectionOrder = order.joined(separator: ",")
                     }
+                    Section("Indicateurs financiers") {
+                        ForEach(homeMetrics) { metric in
+                            Toggle(metric.title, isOn: Binding(
+                                get: { !hiddenMetrics.split(separator: "|").contains(Substring(metric.id)) },
+                                set: { visible in
+                                    var hidden = Set(hiddenMetrics.split(separator: "|").map(String.init))
+                                    if visible { hidden.remove(metric.id) } else { hidden.insert(metric.id) }
+                                    hiddenMetrics = hidden.sorted().joined(separator: "|")
+                                }
+                            ))
+                        }
+                    }
                     Button("Restaurer la disposition par défaut") {
                         sectionOrder = "history,income,goal,portfolios,positions,activity"
                         hiddenSections = ""
+                        hiddenMetrics = ""
                     }
                 }
                 .navigationTitle("Personnaliser")
@@ -206,6 +252,17 @@ struct DashboardView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Fermer") { customizingHome = false } }
                     ToolbarItem(placement: .primaryAction) { EditButton() }
                 }
+            }
+        }
+        .sheet(item: $metricDetail) { metric in
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !hideBalances { Text(metric.value).font(.title2.bold().monospacedDigit()) }
+                    Text(metric.explanation)
+                }
+                .padding()
+                .navigationTitle(metric.title)
+                .toolbar { Button("Fermer") { metricDetail = nil } }
             }
         }
         .sheet(isPresented: $searching, onDismiss: {
@@ -291,11 +348,31 @@ struct DashboardView: View {
         switch section {
         case "history": valuationCard
         case "income": dividendIncomeCard
+        case "metrics": metricsGrid
         case "goal": goalCard
         case "portfolios": portfolioList
         case "positions": positionsCard
         case "activity": recentActivityCard
         default: EmptyView()
+        }
+    }
+
+    private var metricsGrid: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Indicateurs financiers").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], spacing: 10) {
+                ForEach(homeMetrics.filter { !hiddenMetrics.split(separator: "|").contains(Substring($0.id)) }) { metric in
+                    Button { metricDetail = metric } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(metric.title).font(.caption).foregroundStyle(AppTheme.secondaryText)
+                            Text(hideBalances ? "••••" : metric.value).font(.headline.monospacedDigit())
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .appCard()
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 
