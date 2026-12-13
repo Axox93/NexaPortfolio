@@ -394,7 +394,7 @@ struct SecurityDetailView: View {
 
             if let nextDividendDate {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(nextDividendDateIsEstimated ? "Date de détachement estimée" : "Date de détachement annoncée")
+                    Text(nextDividendDateIsEstimated ? "Date ex-dividende estimée" : "Date ex-dividende annoncée")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
                     Text(nextDividendDate.formatted(.dateTime.day().month(.wide).year()))
@@ -417,6 +417,10 @@ struct SecurityDetailView: View {
                     .padding(14)
                     .background(AppTheme.positive.opacity(0.09), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 }
+
+                Text("La date ex-dividende (ou date de détachement) est le premier jour où un achat ne donne plus droit à ce dividende.")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.secondaryText)
 
                 Text(nextDividendDateIsEstimated
                      ? "La date et le montant sont estimés d’après les versements récents et peuvent changer après l’annonce de l’entreprise."
@@ -529,7 +533,7 @@ struct SecurityDetailView: View {
 
                 if let lastDividendDate {
                     Label {
-                        Text("Dernier détachement : \(lastDividendDate.formatted(date: .abbreviated, time: .omitted))")
+                        Text("Dernière date ex-dividende : \(lastDividendDate.formatted(date: .abbreviated, time: .omitted))")
                     } icon: {
                         Image(systemName: "calendar")
                     }

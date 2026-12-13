@@ -608,6 +608,8 @@ struct DividendsView: View {
         } label: {
             HStack(spacing: 14) {
                 VStack(spacing: 1) {
+                    Text("EX-DIV.")
+                        .font(.caption2.weight(.semibold))
                     Text(dividend.date.formatted(.dateTime.day()))
                         .font(.title2.weight(.bold))
                     Text(dividend.date.formatted(.dateTime.month(.abbreviated)))
@@ -617,6 +619,8 @@ struct DividendsView: View {
                 .foregroundStyle(AppTheme.accent)
                 .frame(width: 52, height: 58)
                 .background(AppTheme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Date ex-dividende : \(dividend.date.formatted(date: .long, time: .omitted))")
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 7) {
