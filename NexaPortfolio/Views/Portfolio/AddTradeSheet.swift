@@ -22,8 +22,9 @@ struct AddTradeSheet: View {
     @State private var errorMessage: String?
     @State private var latestQuote: MarketQuote?
 
-    init(portfolio: Portfolio) {
+    init(portfolio: Portfolio, initialKind: TransactionKind = .buy) {
         self.portfolio = portfolio
+        _kind = State(initialValue: initialKind)
         _currencyCode = State(initialValue: portfolio.currencyCode)
     }
 
@@ -95,7 +96,7 @@ struct AddTradeSheet: View {
                         .lineLimit(2...5)
                 }
             }
-            .navigationTitle("Nouvelle transaction")
+            .navigationTitle(kind == .buy ? "Ajouter une action" : "Nouvelle transaction")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

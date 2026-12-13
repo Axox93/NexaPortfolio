@@ -1,7 +1,9 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    @Environment(\.modelContext) private var modelContext
     @Query(sort: \Portfolio.createdAt) private var portfolios: [Portfolio]
     @Query(sort: \Holding.symbol) private var holdings: [Holding]
     @Query(sort: \TradeTransaction.date) private var transactions: [TradeTransaction]
@@ -10,6 +12,13 @@ struct SettingsView: View {
     @AppStorage("hideBalances") private var hideBalances = false
     @AppStorage("refreshOnLaunch") private var refreshOnLaunch = true
     @AppStorage("appearance.mode") private var appearanceRawValue = AppAppearance.dark.rawValue
+
+    @State private var backupDocument = NexaBackupDocument()
+    @State private var showingBackupExporter = false
+    @State private var showingBackupImporter = false
+    @State private var showingRestoreConfirmation = false
+    @State private var pendingBackup: LocalBackupPackage?
+    @State private var backupNotice: String?
 
     var body: some View {
         ZStack {
@@ -41,6 +50,24 @@ struct SettingsView: View {
                     ShareLink(item: exportText) {
                         Label("Exporter un relevé", systemImage: "square.and.arrow.up")
                     }
+                }
+
+                Section("Sauvegarde locale") {
+                    Button {
+                        createLocalBackup()
+                    } label: {
+                        Label("Créer une sauvegarde", systemImage: "externaldrive.badge.plus")
+                    }
+
+                    Button {
+                        showingBackupImporter = true
+                    } label: {
+                        Label("Restaurer une sauvegarde", systemImage: "arrow.clockwise.icloud")
+                    }
+
+                    Text("Le fichier contient les portefeuilles, positions, transactions et listes de suivi. Les mots de passe, cookies et clés API du Trousseau ne sont jamais exportés.")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.secondaryText)
                 }
 
                 Section("Connexions") {
@@ -115,7 +142,7 @@ struct SettingsView: View {
                 }
 
                 Section("Application") {
-                    LabeledContent("Version", value: "2.8.1")
+                    LabeledContent("Version", value: "2.9.0")
                     Label("Stockage privé sur cet appareil", systemImage: "lock.shield")
                     Label("Aucune limite de listes ou d’opérations", systemImage: "infinity")
                 }
@@ -129,6 +156,94 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
         }
         .navigationTitle("Réglages")
+        .fileExporter(
+            isPresented: $showingBackupExporter,
+            document: backupDocument,
+            contentType: .json,
+            defaultFilename: backupFilename
+        ) { result in
+            switch result {
+            case .success:
+                backupNotice = "La sauvegarde locale a été créée."
+            case let .failure(error):
+                backupNotice = "La sauvegarde n’a pas pu être créée : \(error.localizedDescription)"
+            }
+        }
+        .sheet(isPresented: $showingBackupImporter) {
+            LocalDocumentPicker(
+                contentTypes: [.json, .data],
+                allowsMultipleSelection: false,
+                onSelection: importBackup,
+                onCancel: { showingBackupImporter = false }
+            )
+        }
+        .confirmationDialog(
+            "Restaurer cette sauvegarde ?",
+            isPresented: $showingRestoreConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Remplacer les données locales", role: .destructive) {
+                restorePendingBackup()
+            }
+            Button("Annuler", role: .cancel) {
+                pendingBackup = nil
+            }
+        } message: {
+            if let pendingBackup {
+                Text("Sauvegarde du \(pendingBackup.createdAt.formatted(date: .abbreviated, time: .shortened)) : \(pendingBackup.summary). Les données actuellement présentes dans l’application seront remplacées.")
+            }
+        }
+        .alert("Sauvegarde locale", isPresented: Binding(
+            get: { backupNotice != nil },
+            set: { if !$0 { backupNotice = nil } }
+        )) {
+            Button("OK", role: .cancel) { backupNotice = nil }
+        } message: {
+            Text(backupNotice ?? "")
+        }
+    }
+
+    private var backupFilename: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "yyyy-MM-dd-HHmm"
+        return "NexaPortfolio-sauvegarde-\(formatter.string(from: .now))"
+    }
+
+    private func createLocalBackup() {
+        do {
+            backupDocument = NexaBackupDocument(data: try LocalBackupService.makeBackup(
+                portfolios: portfolios,
+                watchlists: watchlists
+            ))
+            showingBackupExporter = true
+        } catch {
+            backupNotice = "La sauvegarde n’a pas pu être préparée : \(error.localizedDescription)"
+        }
+    }
+
+    private func importBackup(_ urls: [URL]) {
+        showingBackupImporter = false
+        do {
+            let staged = try LocalDocumentStager.stage(urls)
+            defer { LocalDocumentStager.remove(staged) }
+            guard let url = staged.urls.first else { throw LocalBackupError.emptyFile }
+            pendingBackup = try LocalBackupService.decode(Data(contentsOf: url))
+            showingRestoreConfirmation = true
+        } catch {
+            backupNotice = "Cette sauvegarde ne peut pas être ouverte : \(error.localizedDescription)"
+        }
+    }
+
+    private func restorePendingBackup() {
+        guard let pendingBackup else { return }
+        do {
+            try LocalBackupService.restore(pendingBackup, context: modelContext)
+            self.pendingBackup = nil
+            backupNotice = "Restauration terminée : \(pendingBackup.summary)."
+        } catch {
+            backupNotice = "La restauration a échoué : \(error.localizedDescription)"
+        }
     }
 
     private var exportText: String {

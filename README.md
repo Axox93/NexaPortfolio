@@ -8,6 +8,8 @@ Nexa Portfolio est une application SwiftUI originale de suivi d’investissement
 - les 25 positions les plus importantes réunies dans l’écran Aperçu, avec tri par valeur détenue, symbole ou rendement du dividende ;
 - évolution de la valeur globale et de chaque portefeuille sur 24 heures, une semaine, un mois, trois mois, six mois ou depuis le début, corrigée des achats, ventes, frais et dividendes intervenus pendant la période ;
 - achats, ventes et dividendes avec les 20 dernières transactions affichées par portefeuille ;
+- ajout manuel d’une action depuis le bouton Ajouter de chaque portefeuille ;
+- suppression ciblée d’une position et de son historique local, après confirmation ;
 - calcul du prix moyen, de la valeur et des gains/pertes ;
 - conversion indicative des devises vers la devise du portefeuille ;
 - recherche d’actions, ETF, indices et cryptomonnaies ;
@@ -38,6 +40,7 @@ Nexa Portfolio est une application SwiftUI originale de suivi d’investissement
 - graphiques de répartition avec Swift Charts ;
 - stockage privé sur l’iPhone avec SwiftData ;
 - export texte/CSV via la feuille de partage iOS ;
+- sauvegarde locale JSON complète et restauration depuis l’app Fichiers, sans exporter les secrets du Trousseau ;
 - interface en français et icône originale ;
 - modes jour et nuit sélectionnables dans les réglages, avec mémorisation du choix.
 

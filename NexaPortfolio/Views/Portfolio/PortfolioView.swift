@@ -11,8 +11,10 @@ struct PortfolioView: View {
     @State private var showingAddTrade = false
     @State private var showingNewPortfolio = false
     @State private var showingDeleteConfirmation = false
+    @State private var addTradeInitialKind: TransactionKind = .buy
     @State private var errorMessage: String?
     @State private var editingHolding: Holding?
+    @State private var holdingPendingDeletion: Holding?
     @State private var historicalPerformance: PortfolioPerformanceSnapshot?
     @State private var isLoadingPerformance = false
 
@@ -79,12 +81,13 @@ struct PortfolioView: View {
 
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    addTradeInitialKind = .buy
                     showingAddTrade = true
                 } label: {
                     Image(systemName: "plus")
                 }
                 .disabled(selectedPortfolio == nil)
-                .accessibilityLabel("Ajouter une transaction")
+                .accessibilityLabel("Ajouter une action manuellement")
             }
         }
         .task {
@@ -98,7 +101,7 @@ struct PortfolioView: View {
         }
         .sheet(isPresented: $showingAddTrade) {
             if let portfolio = selectedPortfolio {
-                AddTradeSheet(portfolio: portfolio)
+                AddTradeSheet(portfolio: portfolio, initialKind: addTradeInitialKind)
             }
         }
         .sheet(isPresented: $showingNewPortfolio) {
@@ -120,6 +123,28 @@ struct PortfolioView: View {
             Button("Annuler", role: .cancel) {}
         } message: {
             Text("Cette action supprime aussi ses positions et transactions.")
+        }
+        .confirmationDialog(
+            "Supprimer \(holdingPendingDeletion?.displayName ?? "cette action") ?",
+            isPresented: Binding(
+                get: { holdingPendingDeletion != nil },
+                set: { if !$0 { holdingPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Supprimer la position et son historique", role: .destructive) {
+                deleteHoldingAndHistory()
+            }
+            Button("Annuler", role: .cancel) {
+                holdingPendingDeletion = nil
+            }
+        } message: {
+            if let holding = holdingPendingDeletion {
+                let transactionCount = holding.portfolio?.transactions.filter {
+                    $0.symbol == holding.symbol
+                }.count ?? 0
+                Text("La position \(holding.symbol) et ses \(transactionCount) transaction(s) locales seront supprimées. Une synchronisation avec un courtier pourra la recréer si elle existe toujours sur ce compte.")
+            }
         }
         .alert("Erreur", isPresented: Binding(
             get: { errorMessage != nil },
@@ -322,6 +347,15 @@ struct PortfolioView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(AppTheme.accent.opacity(0.1), in: Capsule())
+                Button {
+                    addTradeInitialKind = .buy
+                    showingAddTrade = true
+                } label: {
+                    Label("Ajouter", systemImage: "plus.circle.fill")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.accent)
             }
 
             if portfolio.holdings.isEmpty {
@@ -388,15 +422,24 @@ struct PortfolioView: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                editingHolding = holding
+            Menu {
+                Button {
+                    editingHolding = holding
+                } label: {
+                    Label("Modifier", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    holdingPendingDeletion = holding
+                } label: {
+                    Label("Supprimer cette action", systemImage: "trash")
+                }
             } label: {
-                Image(systemName: "pencil.circle")
+                Image(systemName: "ellipsis.circle")
                     .font(.title3)
                     .foregroundStyle(AppTheme.accent)
                     .frame(width: 34, height: 42)
             }
-            .accessibilityLabel("Modifier la position \(holding.symbol)")
+            .accessibilityLabel("Actions pour \(holding.symbol)")
         }
     }
 
@@ -466,6 +509,22 @@ struct PortfolioView: View {
     private func delete(_ transaction: TradeTransaction) {
         do {
             try PortfolioLedger.deleteTransaction(transaction, context: modelContext)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteHoldingAndHistory() {
+        guard let holding = holdingPendingDeletion else { return }
+        let symbol = holding.symbol
+        let relatedTransactions = holding.portfolio?.transactions.filter {
+            $0.symbol == symbol
+        } ?? []
+        relatedTransactions.forEach { modelContext.delete($0) }
+        modelContext.delete(holding)
+        do {
+            try modelContext.save()
+            holdingPendingDeletion = nil
         } catch {
             errorMessage = error.localizedDescription
         }
