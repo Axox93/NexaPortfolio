@@ -231,12 +231,113 @@ struct DividendsView: View {
         }
     }
 
+    private var forecastSections: [DividendChartSection] {
+        let calendar = Calendar.current
+        guard let start = calendar.dateInterval(of: .month, for: .now)?.start,
+              let end = calendar.date(byAdding: .month, value: 12, to: start)
+        else { return [] }
+
+        let months = (0..<12).compactMap { calendar.date(byAdding: .month, value: $0, to: start) }
+        var totals: [String: [Date: Double]] = [:]
+        for dividend in upcomingDividends where dividend.estimatedAmount > 0 && dividend.date < end {
+            let cadence: Int?
+            switch dividend.holding.dividendPaymentsLastTwelveMonths {
+            case 2: cadence = 6
+            case 4: cadence = 3
+            case 12: cadence = 1
+            default: cadence = nil
+            }
+            var date = dividend.date
+            var occurrence = 0
+            while date < end {
+                if let month = calendar.dateInterval(of: .month, for: date)?.start {
+                    totals[dividend.portfolioCurrencyCode, default: [:]][month, default: 0] += dividend.estimatedAmount
+                }
+                occurrence += 1
+                guard let cadence,
+                      let next = calendar.date(byAdding: .month, value: cadence * occurrence, to: dividend.date)
+                else { break }
+                date = next
+            }
+        }
+
+        return totals.keys.sorted().map { currency in
+            let amounts = totals[currency] ?? [:]
+            return DividendChartSection(
+                currencyCode: currency,
+                points: months.map { DividendChartPoint(month: $0, amount: amounts[$0] ?? 0, series: "Prévision") },
+                currentTotal: amounts.values.reduce(0, +),
+                previousTotal: 0
+            )
+        }
+    }
+
+    private var forecastCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Prochains dividendes par mois", systemImage: "chart.bar.fill")
+                .font(.headline)
+            let sections = forecastSections
+            if hideBalances {
+                Text("Montants masqués").foregroundStyle(AppTheme.secondaryText)
+            } else if sections.isEmpty {
+                Text("Aucune prévision disponible. Actualise les dividendes pour rechercher les prochaines dates.")
+                    .foregroundStyle(AppTheme.secondaryText)
+            } else {
+                ForEach(sections) { section in
+                    Text("Total estimé sur 12 mois · \(section.currentTotal.currency(section.currencyCode))")
+                        .font(.subheadline.weight(.semibold))
+                    Chart(section.points) { point in
+                        BarMark(
+                            x: .value("Mois de détachement", point.month, unit: .month),
+                            y: .value("Montant estimé", point.amount)
+                        )
+                        .foregroundStyle(AppTheme.accent)
+                        .cornerRadius(3)
+                        .accessibilityLabel(point.month.formatted(.dateTime.month(.wide).year()))
+                        .accessibilityValue(point.amount.currency(section.currencyCode))
+                    }
+                    .chartXAxis {
+                        AxisMarks(values: section.points.map(\.month)) { value in
+                            AxisValueLabel {
+                                if let month = value.as(Date.self) {
+                                    Text(month.formatted(.dateTime.month(.abbreviated)))
+                                        .font(.system(size: 9))
+                                        .rotationEffect(.degrees(-55))
+                                        .frame(height: 32)
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: 190)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 12) {
+                            ForEach(section.points) { point in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(point.month.formatted(.dateTime.month(.abbreviated).year()))
+                                        .foregroundStyle(AppTheme.secondaryText)
+                                    Text(point.amount.currency(section.currencyCode))
+                                        .fontWeight(.semibold)
+                                }
+                                .font(.caption2)
+                            }
+                        }
+                    }
+                }
+                Text("Mois de détachement. Les échéances suivantes sont projetées à partir de la fréquence des dividendes des 12 derniers mois. Un mois à 0 indique qu’aucun montant n’a pu être projeté.")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.secondaryText)
+            }
+        }
+        .appCard()
+    }
+
     var body: some View {
         ZStack {
             AppTheme.background.ignoresSafeArea()
 
             ScrollView {
                 LazyVStack(spacing: 14) {
+                    forecastCard
                     receivedSummaryCard
                     if dividendChartSections.isEmpty {
                         emptyDividendChartCard
