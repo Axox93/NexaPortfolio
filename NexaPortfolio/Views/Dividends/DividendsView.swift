@@ -110,6 +110,8 @@ struct DividendsView: View {
 
     @AppStorage("hideBalances") private var hideBalances = false
     @State private var selectedForecastMonth: Date?
+    @AppStorage("nexa.dividends.calendar") private var showCalendar = false
+    @State private var selectedCalendarDay: Date?
     @AppStorage("dividends.historyPeriod") private var historyPeriodRawValue = DividendHistoryPeriod.sixMonths.rawValue
 
     private var historyPeriod: DividendHistoryPeriod {
@@ -355,6 +357,11 @@ struct DividendsView: View {
                     }
                     recentReceivedCard
                     introductionCard
+                    Picker("Présentation des détachements", selection: $showCalendar) {
+                        Text("Liste").tag(false)
+                        Text("Calendrier").tag(true)
+                    }
+                    .pickerStyle(.segmented)
 
                     if upcomingDividends.isEmpty {
                         EmptyStateView(
@@ -366,7 +373,12 @@ struct DividendsView: View {
                     } else {
                         ForEach(monthSections) { section in
                             monthHeader(section)
-                            ForEach(section.dividends) { dividend in
+                            if showCalendar { calendarGrid(section) }
+                            ForEach(section.dividends.filter { dividend in
+                                !showCalendar || selectedCalendarDay.map {
+                                    Calendar.current.isDate($0, inSameDayAs: dividend.date)
+                                } == true
+                            }) { dividend in
                                 dividendCard(dividend)
                             }
                         }
@@ -415,6 +427,43 @@ struct DividendsView: View {
         } message: {
             Text(marketData.errorMessage ?? "")
         }
+    }
+
+    private func calendarGrid(_ section: DividendMonthSection) -> some View {
+        let calendar = Calendar.current
+        let offset = (calendar.component(.weekday, from: section.monthStart) - calendar.firstWeekday + 7) % 7
+        let count = calendar.range(of: .day, in: .month, for: section.monthStart)?.count ?? 0
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
+        let eventDays = Set(section.dividends.map { calendar.component(.day, from: $0.date) })
+        return LazyVGrid(columns: columns, spacing: 4) {
+            ForEach(0..<7, id: \.self) { index in
+                Text(calendar.veryShortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + index) % 7])
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.secondaryText)
+            }
+            ForEach(0..<(offset + count), id: \.self) { index in
+                if index < offset {
+                    Color.clear.frame(height: 44).accessibilityHidden(true)
+                } else {
+                    let day = index - offset + 1
+                    let date = calendar.date(byAdding: .day, value: day - 1, to: section.monthStart) ?? section.monthStart
+                    let selected = selectedCalendarDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
+                    Button { selectedCalendarDay = date } label: {
+                        VStack(spacing: 2) {
+                            Text("\(day)").monospacedDigit()
+                            Circle().fill(eventDays.contains(day) ? AppTheme.accent : .clear).frame(width: 5, height: 5)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(selected ? AppTheme.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!eventDays.contains(day))
+                    .accessibilityLabel("Détachements du \(date.formatted(date: .long, time: .omitted))")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .appCard()
     }
 
     private var introductionCard: some View {

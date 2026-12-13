@@ -22,6 +22,7 @@ struct PortfolioView: View {
     @State private var positionSort: PositionSort = .value
     @State private var currencyFilter = ""
     @State private var showFullHistory = false
+    @State private var showConsolidated = true
 
     private enum PositionSort: String, CaseIterable {
         case value = "Valeur"
@@ -38,6 +39,7 @@ struct PortfolioView: View {
 
     init(initialPortfolioID: UUID? = nil) {
         _selectedPortfolioID = State(initialValue: initialPortfolioID)
+        _showConsolidated = State(initialValue: initialPortfolioID == nil)
     }
 
     private var selectedPortfolio: Portfolio? {
@@ -64,6 +66,7 @@ struct PortfolioView: View {
                 ScrollView {
                     LazyVStack(spacing: 18) {
                         portfolioSelector(portfolio)
+                        if showConsolidated { consolidatedCard }
                         summaryCard(portfolio)
                         portfolioDividendCard(portfolio)
                         holdingsCard(portfolio)
@@ -190,9 +193,11 @@ struct PortfolioView: View {
             }
             Spacer()
             Menu {
+                Button("Vue consolidée") { showConsolidated = true }
                 ForEach(portfolios) { item in
                     Button {
                         selectedPortfolioID = item.id
+                        showConsolidated = false
                     } label: {
                         if item.id == portfolio.id {
                             Label(item.name, systemImage: "checkmark")
@@ -209,6 +214,27 @@ struct PortfolioView: View {
                     .background(AppTheme.accent.opacity(0.1), in: Circle())
             }
         }
+    }
+
+    private var consolidatedCard: some View {
+        let groups = Dictionary(grouping: portfolios, by: \.currencyCode)
+        return VStack(alignment: .leading, spacing: 14) {
+            Label("Synthèse consolidée", systemImage: "briefcase.fill").font(.headline)
+            ForEach(groups.keys.sorted(), id: \.self) { currency in
+                let accounts = groups[currency] ?? []
+                let positions = accounts.flatMap(\.holdings)
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Valeur · \(currency)", value: visibleAmount(accounts.reduce(0) { $0 + $1.totalValue }, currency: currency))
+                        .font(.title3.bold().monospacedDigit())
+                    LabeledContent("Coût des positions ouvertes", value: visibleAmount(accounts.reduce(0) { $0 + $1.costBasis }, currency: currency))
+                    LabeledContent("Plus-value latente", value: visibleAmount(accounts.reduce(0) { $0 + $1.unrealizedGain }, currency: currency))
+                    LabeledContent("Dividendes annualisés", value: visibleAmount(positions.reduce(0) { $0 + $1.estimatedAnnualDividendIncome }, currency: currency))
+                    LabeledContent("Positions", value: "\(positions.count)")
+                }
+                .font(.subheadline)
+            }
+        }
+        .appCard()
     }
 
     private func summaryCard(_ portfolio: Portfolio) -> some View {
