@@ -17,6 +17,9 @@ jobs:
       - name: Show toolchain
         run: xcodebuild -version
 
+      - name: Test dividend calculations
+        run: bash scripts/test-dividend-calculations.sh
+
       - name: Build unsigned IPA
         run: chmod +x scripts/build-unsigned-ipa.sh && scripts/build-unsigned-ipa.sh
 

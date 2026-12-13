@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+{
+    printf 'import Foundation\n'
+    sed -n '/^enum DividendCalculationService {$/,/^}$/p' NexaPortfolio/Models/Models.swift
+    cat <<'SWIFT'
+func near(_ actual: Double?, _ expected: Double, _ name: String) {
+    guard let actual, abs(actual - expected) < 0.000001 else {
+        fatalError("\(name): expected \(expected), got \(String(describing: actual))")
+    }
+}
+
+near(DividendCalculationService.requiredCapital(monthlyGoal: 1000, annualYield: 0.05), 240000, "Capital cible")
+precondition(DividendCalculationService.requiredCapital(monthlyGoal: 1000, annualYield: 0) == nil)
+near(DividendCalculationService.annualGrowth(initial: 100, final: 121, years: 2), 0.10, "CAGR")
+precondition(DividendCalculationService.annualGrowth(initial: 0, final: 10, years: 1) == nil)
+near(DividendCalculationService.recordedAmount(amount: 100, fees: 15, afterRecordedFees: true), 85, "Après frais")
+near(DividendCalculationService.yield(annualIncome: 100, basis: 2500), 0.04, "Rendement")
+for reinvestment in [0.0, 0.5, 1.0] {
+    let result = DividendCalculationService.project(initialCapital: 1000, monthlyContribution: 0,
+        annualYield: 0.12, reinvestment: reinvestment, years: 1).first
+    near(result?.capital, 1000 * pow(1 + 0.01 * reinvestment, 12), "Réinvestissement")
+}
+let zeroYield = DividendCalculationService.project(initialCapital: 100, monthlyContribution: 50,
+    annualYield: 0, reinvestment: 1, years: 2).last
+near(zeroYield?.capital, 1300, "Apports")
+near(zeroYield?.income, 0, "Rendement nul")
+print("Tests de calcul des dividendes réussis.")
+SWIFT
+} | swift -

@@ -1093,6 +1093,8 @@ private struct DividendProjectionView: View {
     @State private var initialCapital = 0.0
     @State private var monthlyContribution = 0.0
     @State private var yieldPercent = 0.0
+    @State private var lowerYieldPercent = 0.0
+    @State private var higherYieldPercent = 0.0
     @State private var reinvestmentPercent = 100.0
     @State private var years = 10
     @State private var selection: Int?
@@ -1123,14 +1125,16 @@ private struct DividendProjectionView: View {
             amountField("Capital initial", value: $initialCapital)
             amountField("Apport de fin de mois", value: $monthlyContribution)
             amountField("Objectif mensuel", value: $goal)
-            amountField("Rendement annuel (%)", value: $yieldPercent)
+            amountField("Pessimiste · rendement (%)", value: $lowerYieldPercent)
+            amountField("Neutre · rendement (%)", value: $yieldPercent)
+            amountField("Optimiste · rendement (%)", value: $higherYieldPercent)
             Stepper("Durée · \(years) ans", value: $years, in: 1...50)
             VStack(alignment: .leading) {
                 Text("Réinvestissement · \(reinvestmentPercent.formatted(.number)) %")
                 Slider(value: $reinvestmentPercent, in: 0...100, step: 5)
                     .accessibilityLabel("Pourcentage réinvesti")
             }
-            Text("Simulation à cours et rendement constants, avant fiscalité, frais et inflation. Les distributions et les apports sont comptabilisés chaque mois.")
+            Text("Saisis un rendement pour chaque scénario. Les trois scénarios partagent le capital, les apports et le taux de réinvestissement. Les cours et le rendement restent constants dans chaque scénario. Calcul avant fiscalité, frais et inflation.")
                 .font(.footnote)
                 .foregroundStyle(AppTheme.secondaryText)
         }
@@ -1151,7 +1155,17 @@ private struct DividendProjectionView: View {
             reinvestment: reinvestmentPercent / 100, years: years)
         let cashOnly = DividendCalculationService.project(initialCapital: initialCapital,
             monthlyContribution: monthlyContribution, annualYield: rate, reinvestment: 0, years: years)
+        let lower = DividendCalculationService.project(initialCapital: initialCapital,
+            monthlyContribution: monthlyContribution, annualYield: lowerYieldPercent / 100,
+            reinvestment: reinvestmentPercent / 100, years: years)
+        let higher = DividendCalculationService.project(initialCapital: initialCapital,
+            monthlyContribution: monthlyContribution, annualYield: higherYieldPercent / 100,
+            reinvestment: reinvestmentPercent / 100, years: years)
+        let ordered = lowerYieldPercent <= yieldPercent && yieldPercent <= higherYieldPercent
         return Section("Résultats simulés") {
+            if !ordered || lower.isEmpty || higher.isEmpty {
+                Text("Saisis trois rendements dans l’ordre croissant, entre 0 et 100 %.")
+            } else {
             if let required = DividendCalculationService.requiredCapital(monthlyGoal: goal, annualYield: rate),
                yieldPercent <= 100 {
                 LabeledContent("Capital théorique nécessaire", value: required.currency(displayCurrency))
@@ -1167,11 +1181,19 @@ private struct DividendProjectionView: View {
                 Chart {
                     ForEach(projected) { point in
                         LineMark(x: .value("Année", point.year), y: .value("Capital investi", point.capital))
-                            .foregroundStyle(by: .value("Scénario", "Scénario choisi"))
+                            .foregroundStyle(by: .value("Scénario", "Neutre"))
+                    }
+                    ForEach(lower) { point in
+                        LineMark(x: .value("Année", point.year), y: .value("Capital investi", point.capital))
+                            .foregroundStyle(by: .value("Scénario", "Pessimiste"))
+                    }
+                    ForEach(higher) { point in
+                        LineMark(x: .value("Année", point.year), y: .value("Capital investi", point.capital))
+                            .foregroundStyle(by: .value("Scénario", "Optimiste"))
                     }
                     ForEach(cashOnly) { point in
                         LineMark(x: .value("Année", point.year), y: .value("Capital investi", point.capital))
-                            .foregroundStyle(by: .value("Scénario", "Sans réinvestissement"))
+                            .foregroundStyle(by: .value("Scénario", "Neutre sans réinvestissement"))
                     }
                 }
                 .chartXSelection(value: $selection)
@@ -1180,8 +1202,13 @@ private struct DividendProjectionView: View {
                 LabeledContent("Capital · année \(point.year)", value: point.capital.currency(displayCurrency))
                 LabeledContent("Dividendes de l’année", value: point.income.currency(displayCurrency))
                 LabeledContent("Capital final sans réinvestissement", value: baseline.capital.currency(displayCurrency))
+                if let downside = lower.last, let upside = higher.last {
+                    LabeledContent("Capital final pessimiste", value: downside.capital.currency(displayCurrency))
+                    LabeledContent("Capital final optimiste", value: upside.capital.currency(displayCurrency))
+                }
             } else {
                 Text("Saisis un capital et un apport positifs ou nuls, et un rendement de 0 à 100 %.")
+            }
             }
         }
     }
