@@ -49,7 +49,7 @@ let end = start.addingTimeInterval(365 * 86_400)
 near(PortfolioPerformanceEngine.xirr([
     .init(date: start, amount: -1000),
     .init(date: half, amount: -100),
-    .init(date: end, amount: 1310)
+    .init(date: end, amount: 1320)
 ]), 0.21, "XIRR avec apport intermédiaire")
 precondition(PortfolioPerformanceEngine.xirr([.init(date: start, amount: -100), .init(date: end, amount: -50)]) == nil)
 print("Tests de performance réussis.")
