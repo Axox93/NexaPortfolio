@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 struct SecurityDetailView: View {
     @AppStorage("hideBalances") private var hideBalances = false
@@ -18,6 +19,17 @@ struct SecurityDetailView: View {
     var fxRateToPortfolioCurrency: Double = 1
     var portfolioCurrencyCode: String? = nil
     var averagePurchasePrice: Double? = nil
+    var portfolio: Portfolio? = nil
+    @Environment(\.modelContext) private var modelContext
+    @State private var showAllTrades = false
+    @State private var pendingTrade: TradeTransaction?
+    @State private var confirmTradeDeletion = false
+    @State private var deletionError = ""
+    @State private var showDeletionError = false
+
+    private var assetTransactions: [TradeTransaction] {
+        (portfolio?.transactions ?? []).filter { $0.symbol == symbol }.sorted { $0.date > $1.date }
+    }
 
     @State private var analystSnapshots: [AnalystSnapshot] = []
     @State private var isLoadingAnalysis = false
@@ -60,6 +72,7 @@ struct SecurityDetailView: View {
                         }
                         dividendCard
                         nextDividendCard
+                        if portfolio != nil { assetHistoryCard }
                         analystSection
                         calculationNote
                     }
@@ -70,9 +83,79 @@ struct SecurityDetailView: View {
         }
         .navigationTitle(symbol)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Supprimer cette transaction ?", isPresented: $confirmTradeDeletion, titleVisibility: .visible) {
+            Button("Supprimer", role: .destructive) {
+                guard let pendingTrade else { return }
+                do {
+                    try PortfolioLedger.deleteTransaction(pendingTrade, context: modelContext)
+                } catch {
+                    modelContext.rollback()
+                    deletionError = error.localizedDescription
+                    showDeletionError = true
+                }
+                self.pendingTrade = nil
+            }
+            Button("Annuler", role: .cancel) { pendingTrade = nil }
+        } message: {
+            Text("Les positions seront recalculées à partir de l’historique restant.")
+        }
+        .alert("Suppression impossible", isPresented: $showDeletionError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deletionError)
+        }
         .task(id: symbol) {
             await loadAnalystSnapshot(forceRefresh: false)
         }
+    }
+
+    private var assetHistoryCard: some View {
+        let history = assetTransactions
+        let receipts = history.filter { $0.kind == .dividend && $0.date <= .now }
+        let byCurrency = Dictionary(grouping: receipts, by: \.currencyCode)
+        return VStack(alignment: .leading, spacing: 12) {
+            Label("Historique du titre", systemImage: "list.bullet.rectangle").font(.headline)
+            if history.isEmpty {
+                Text("Aucune transaction enregistrée dans ce portefeuille.")
+                    .foregroundStyle(AppTheme.secondaryText)
+            } else {
+                ForEach(byCurrency.keys.sorted(), id: \.self) { currency in
+                    let net = byCurrency[currency, default: []].reduce(0.0) { $0 + $1.grossAmount - $1.fees }
+                    LabeledContent("Dividendes reçus · \(currency)", value: net.currency(currency))
+                        .monospacedDigit()
+                }
+                ForEach(history.prefix(showAllTrades ? history.count : 5)) { transaction in
+                    Divider()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(transaction.kind.title, systemImage: transaction.kind.systemImage)
+                            Text(transaction.date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption).foregroundStyle(AppTheme.secondaryText)
+                        }
+                        Spacer()
+                        Text(transaction.grossAmount.currency(transaction.currencyCode))
+                            .monospacedDigit()
+                        Menu {
+                            Button("Supprimer la transaction", systemImage: "trash", role: .destructive) {
+                                pendingTrade = transaction
+                                confirmTradeDeletion = true
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Actions de la transaction")
+                    }
+                }
+                if history.count > 5 {
+                    Button(showAllTrades ? "Afficher les 5 dernières" : "Voir toutes les transactions") {
+                        showAllTrades.toggle()
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appCard()
     }
 
     @ViewBuilder

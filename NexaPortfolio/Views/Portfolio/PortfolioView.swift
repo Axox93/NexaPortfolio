@@ -502,7 +502,8 @@ struct PortfolioView: View {
                     quantity: holding.quantity,
                     fxRateToPortfolioCurrency: holding.fxRateToPortfolioCurrency,
                     portfolioCurrencyCode: holding.portfolio?.currencyCode,
-                    averagePurchasePrice: holding.purchasePrice
+                    averagePurchasePrice: holding.purchasePrice,
+                    portfolio: holding.portfolio
                 )
             } label: {
                 HStack(spacing: 12) {

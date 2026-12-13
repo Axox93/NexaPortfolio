@@ -760,7 +760,8 @@ struct DividendsView: View {
                 quantity: dividend.holding.quantity,
                 fxRateToPortfolioCurrency: dividend.holding.fxRateToPortfolioCurrency,
                 portfolioCurrencyCode: dividend.portfolioCurrencyCode,
-                averagePurchasePrice: dividend.holding.purchasePrice
+                averagePurchasePrice: dividend.holding.purchasePrice,
+                portfolio: dividend.holding.portfolio
             )
         } label: {
             HStack(spacing: 14) {
