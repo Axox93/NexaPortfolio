@@ -161,6 +161,22 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum DividendCalculationService {
+    static func recordedAmount(amount: Double, fees: Double, afterRecordedFees: Bool) -> Double {
+        afterRecordedFees ? amount - fees : amount
+    }
+
+    static func yield(annualIncome: Double, basis: Double) -> Double? {
+        guard annualIncome.isFinite, basis.isFinite, basis > 0 else { return nil }
+        return annualIncome / basis
+    }
+
+    static func annualGrowth(initial: Double, final: Double, years: Int) -> Double? {
+        guard initial.isFinite, final.isFinite, initial > 0, final > 0, years > 0 else { return nil }
+        return pow(final / initial, 1 / Double(years)) - 1
+    }
+}
+
 @Model
 final class TradeTransaction {
     @Attribute(.unique) var id: UUID

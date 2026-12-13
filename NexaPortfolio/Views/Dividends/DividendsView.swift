@@ -104,12 +104,39 @@ struct DividendsView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var marketData: MarketDataStore
 
-    @Query(sort: \Holding.symbol) private var holdings: [Holding]
+    @Query(sort: \Holding.symbol) private var allHoldings: [Holding]
+    @Query(sort: \Portfolio.createdAt) private var portfolios: [Portfolio]
     @Query(sort: \WatchlistItem.addedAt) private var watchlistItems: [WatchlistItem]
     @Query(sort: \TradeTransaction.date, order: .reverse) private var transactions: [TradeTransaction]
 
     @AppStorage("hideBalances") private var hideBalances = false
     @State private var selectedForecastMonth: Date?
+    @AppStorage("nexa.home.portfolios") private var globalScope = ""
+    @AppStorage("nexa.dividends.afterFees") private var afterFees = true
+    @State private var section: ProSection = .overview
+    @State private var historySearch = ""
+
+    private enum ProSection: String, CaseIterable {
+        case overview = "Aperçu"
+        case calendar = "Calendrier"
+        case history = "Historique"
+        case analysis = "Analyse"
+    }
+
+    private var scopeIDs: Set<UUID> {
+        let selected = Set(globalScope.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
+        let available = Set(portfolios.map(\.id))
+        let scope = selected.intersection(available)
+        return scope.isEmpty ? available : scope
+    }
+
+    private var holdings: [Holding] {
+        allHoldings.filter { $0.portfolio.map { scopeIDs.contains($0.id) } ?? globalScope.isEmpty }
+    }
+
+    private func receivedValue(_ transaction: TradeTransaction) -> Double {
+        DividendCalculationService.recordedAmount(amount: transaction.grossAmount, fees: transaction.fees, afterRecordedFees: afterFees)
+    }
     @AppStorage("nexa.dividends.calendar") private var showCalendar = false
     @State private var selectedCalendarDay: Date?
     @AppStorage("dividends.historyPeriod") private var historyPeriodRawValue = DividendHistoryPeriod.sixMonths.rawValue
@@ -119,7 +146,10 @@ struct DividendsView: View {
     }
 
     private var recordedDividendTransactions: [TradeTransaction] {
-        transactions.filter { $0.kind == .dividend && $0.date <= .now && $0.grossAmount != 0 }
+        transactions.filter { transaction in
+            transaction.kind == .dividend && transaction.date <= .now && transaction.grossAmount != 0 &&
+                (transaction.portfolio.map { scopeIDs.contains($0.id) } ?? globalScope.isEmpty)
+        }
     }
 
     private var transactionsInSelectedPeriod: [TradeTransaction] {
@@ -135,7 +165,7 @@ struct DividendsView: View {
             .map { currencyCode, transactions in
                 DividendCurrencyTotal(
                     currencyCode: currencyCode,
-                    amount: transactions.reduce(0) { $0 + $1.grossAmount - $1.fees }
+                    amount: transactions.reduce(0) { $0 + receivedValue($1) }
                 )
             }
             .sorted { $0.currencyCode < $1.currencyCode }
@@ -346,8 +376,20 @@ struct DividendsView: View {
 
             ScrollView {
                 LazyVStack(spacing: 14) {
+                    Picker("Dividendes", selection: $section) {
+                        ForEach(ProSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if section == .overview {
+                    annualizedOverview
                     forecastCard
                     receivedSummaryCard
+                    }
+                    if section == .analysis {
+                        annualizedOverview
+                    }
+                    if section == .history || section == .analysis {
+                    Toggle("Déduire les frais enregistrés", isOn: $afterFees).appCard()
                     if dividendChartSections.isEmpty {
                         emptyDividendChartCard
                     } else {
@@ -355,7 +397,14 @@ struct DividendsView: View {
                             dividendChartCard(section)
                         }
                     }
+                    }
+                    if section == .history {
+                        completeHistory
+                    }
+                    if section == .overview {
                     recentReceivedCard
+                    }
+                    if section == .calendar {
                     introductionCard
                     Picker("Présentation des détachements", selection: $showCalendar) {
                         Text("Liste").tag(false)
@@ -388,6 +437,7 @@ struct DividendsView: View {
                         .font(.footnote)
                         .foregroundStyle(AppTheme.secondaryText)
                         .padding(.horizontal, 4)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 28)
@@ -463,6 +513,67 @@ struct DividendsView: View {
                 }
             }
         }
+        .appCard()
+    }
+
+    private var completeHistory: some View {
+        let rows = recordedDividendTransactions.filter {
+            historySearch.isEmpty || $0.symbol.localizedCaseInsensitiveContains(historySearch)
+                || $0.displayName.localizedCaseInsensitiveContains(historySearch)
+        }
+        return LazyVStack(alignment: .leading, spacing: 12) {
+            TextField("Rechercher par nom ou ticker", text: $historySearch)
+                .textFieldStyle(.roundedBorder)
+            if rows.isEmpty { Text("Aucun dividende enregistré pour cette recherche.") }
+            ForEach(rows) { transaction in
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent(transaction.displayName,
+                                   value: hideBalances ? "••••" : receivedValue(transaction).currency(transaction.currencyCode))
+                        .monospacedDigit()
+                    Text("\(transaction.symbol) · \(transaction.date.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.caption).foregroundStyle(AppTheme.secondaryText)
+                    if let portfolio = transaction.portfolio {
+                        Text(portfolio.name).font(.caption).foregroundStyle(AppTheme.secondaryText)
+                    }
+                }
+                .appCard()
+            }
+        }
+    }
+
+    private var annualizedOverview: some View {
+        let groups = Dictionary(grouping: holdings.filter { $0.quantity > 0 }) {
+            $0.portfolio?.currencyCode ?? $0.currencyCode
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            Label("Revenus annualisés", systemImage: "banknote").font(.headline)
+            if hideBalances {
+                Text("Montants masqués")
+            } else if groups.isEmpty {
+                Text("Aucune position dans le périmètre sélectionné.")
+            } else {
+                ForEach(groups.keys.sorted(), id: \.self) { currency in
+                    let positions = groups[currency] ?? []
+                    let income = positions.reduce(0.0) { $0 + $1.estimatedAnnualDividendIncome }
+                    let market = positions.reduce(0.0) { $0 + $1.marketValueInPortfolioCurrency }
+                    let cost = positions.reduce(0.0) { $0 + $1.costBasisInPortfolioCurrency }
+                    let current = DividendCalculationService.yield(annualIncome: income, basis: market)
+                    let onCost = DividendCalculationService.yield(annualIncome: income, basis: cost)
+                    if income > 0 {
+                        LabeledContent("Annualisés · \(currency)", value: income.currency(currency))
+                        LabeledContent("Moyenne mensuelle", value: (income / 12).currency(currency))
+                        LabeledContent("Rendement actuel", value: current?.formatted(.percent.precision(.fractionLength(2))) ?? "Indisponible")
+                        LabeledContent("Rendement sur prix de revient", value: onCost?.formatted(.percent.precision(.fractionLength(2))) ?? "Indisponible")
+                    } else {
+                        LabeledContent(currency, value: "Aucune estimation disponible")
+                    }
+                }
+                Text("Estimation d’après les distributions sur douze mois et les quantités actuelles. Rendements hors liquidités.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondaryText)
+            }
+        }
+        .monospacedDigit()
         .appCard()
     }
 
@@ -682,7 +793,7 @@ struct DividendsView: View {
                   transaction.date < end,
                   upperBound.map({ transaction.date <= $0 }) ?? true
             else { return total }
-            return total + transaction.grossAmount - transaction.fees
+            return total + receivedValue(transaction)
         }
     }
 
@@ -709,7 +820,7 @@ struct DividendsView: View {
 
             Spacer()
 
-            Text(hideBalances ? "••••" : (transaction.grossAmount - transaction.fees).currency(transaction.currencyCode))
+            Text(hideBalances ? "••••" : receivedValue(transaction).currency(transaction.currencyCode))
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(AppTheme.positive)
         }
