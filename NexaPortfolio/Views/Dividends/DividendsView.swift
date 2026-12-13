@@ -395,6 +395,13 @@ struct DividendsView: View {
                     }
                     .pickerStyle(.segmented)
                     if section == .overview {
+                    NavigationLink {
+                        DividendProjectionView(currencies: projectionCurrencies)
+                    } label: {
+                        Label("Objectifs et simulations", systemImage: "target")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .appCard()
+                    }
                     annualizedOverview
                     forecastCard
                     receivedSummaryCard
@@ -659,6 +666,10 @@ struct DividendsView: View {
                 .appCard()
             }
         }
+    }
+
+    private var projectionCurrencies: [String] {
+        Array(Set(portfolios.filter { scopeIDs.contains($0.id) }.map(\.currencyCode))).sorted()
     }
 
     private var annualizedOverview: some View {
@@ -1071,5 +1082,107 @@ struct DividendsView: View {
             watchlistItems: watchlistItems,
             context: modelContext
         )
+    }
+}
+
+private struct DividendProjectionView: View {
+    let currencies: [String]
+    @AppStorage("hideBalances") private var hideBalances = false
+    @AppStorage("nexa.dividends.simulationGoal") private var goal = 1000.0
+    @State private var currency = ""
+    @State private var initialCapital = 0.0
+    @State private var monthlyContribution = 0.0
+    @State private var yieldPercent = 0.0
+    @State private var reinvestmentPercent = 100.0
+    @State private var years = 10
+    @State private var selection: Int?
+
+    private var displayCurrency: String { currency.isEmpty ? (currencies.first ?? "EUR") : currency }
+
+    var body: some View {
+        Form {
+            if hideBalances {
+                Label("Montants masqués", systemImage: "eye.slash")
+            } else {
+                inputs
+                results
+            }
+        }
+        .navigationTitle("Objectifs et simulations")
+        .monospacedDigit()
+    }
+
+    private var inputs: some View {
+        Section("Hypothèses") {
+            Picker("Devise du scénario", selection: $currency) {
+                Text("Devise du périmètre (\(currencies.first ?? "EUR"))").tag("")
+                ForEach(Array(Set(currencies + ["EUR", "USD", "GBP", "CHF", "CAD", "JPY"])).sorted(), id: \.self) {
+                    Text($0).tag($0)
+                }
+            }
+            amountField("Capital initial", value: $initialCapital)
+            amountField("Apport de fin de mois", value: $monthlyContribution)
+            amountField("Objectif mensuel", value: $goal)
+            amountField("Rendement annuel (%)", value: $yieldPercent)
+            Stepper("Durée · \(years) ans", value: $years, in: 1...50)
+            VStack(alignment: .leading) {
+                Text("Réinvestissement · \(reinvestmentPercent.formatted(.number)) %")
+                Slider(value: $reinvestmentPercent, in: 0...100, step: 5)
+                    .accessibilityLabel("Pourcentage réinvesti")
+            }
+            Text("Simulation à cours et rendement constants, avant fiscalité, frais et inflation. Les distributions et les apports sont comptabilisés chaque mois.")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.secondaryText)
+        }
+    }
+
+    private func amountField(_ label: String, value: Binding<Double>) -> some View {
+        LabeledContent(label) {
+            TextField(label, value: value, format: .number)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private var results: some View {
+        let rate = yieldPercent / 100
+        let projected = DividendCalculationService.project(initialCapital: initialCapital,
+            monthlyContribution: monthlyContribution, annualYield: rate,
+            reinvestment: reinvestmentPercent / 100, years: years)
+        let cashOnly = DividendCalculationService.project(initialCapital: initialCapital,
+            monthlyContribution: monthlyContribution, annualYield: rate, reinvestment: 0, years: years)
+        return Section("Résultats simulés") {
+            if let required = DividendCalculationService.requiredCapital(monthlyGoal: goal, annualYield: rate),
+               yieldPercent <= 100 {
+                LabeledContent("Capital théorique nécessaire", value: required.currency(displayCurrency))
+                let reached = projected.first { $0.capital * rate / 12 >= goal }
+                let timing = initialCapital * rate / 12 >= goal
+                    ? "Déjà atteint"
+                    : reached.map { "Année \($0.year)" } ?? "Hors horizon"
+                if !projected.isEmpty { LabeledContent("Objectif", value: timing) }
+            } else {
+                Text("Renseigne un objectif positif et un rendement supérieur à 0 % pour estimer le capital nécessaire.")
+            }
+            if let last = projected.last, let baseline = cashOnly.last {
+                Chart {
+                    ForEach(projected) { point in
+                        LineMark(x: .value("Année", point.year), y: .value("Capital investi", point.capital))
+                            .foregroundStyle(by: .value("Scénario", "Scénario choisi"))
+                    }
+                    ForEach(cashOnly) { point in
+                        LineMark(x: .value("Année", point.year), y: .value("Capital investi", point.capital))
+                            .foregroundStyle(by: .value("Scénario", "Sans réinvestissement"))
+                    }
+                }
+                .chartXSelection(value: $selection)
+                .frame(height: 180)
+                let point = projected.first { $0.year == selection } ?? last
+                LabeledContent("Capital · année \(point.year)", value: point.capital.currency(displayCurrency))
+                LabeledContent("Dividendes de l’année", value: point.income.currency(displayCurrency))
+                LabeledContent("Capital final sans réinvestissement", value: baseline.capital.currency(displayCurrency))
+            } else {
+                Text("Saisis un capital et un apport positifs ou nuls, et un rendement de 0 à 100 %.")
+            }
+        }
     }
 }

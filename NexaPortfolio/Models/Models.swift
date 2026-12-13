@@ -162,6 +162,41 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum DividendCalculationService {
+    static func requiredCapital(monthlyGoal: Double, annualYield: Double) -> Double? {
+        guard monthlyGoal.isFinite, monthlyGoal > 0, annualYield.isFinite, annualYield > 0 else { return nil }
+        let capital = monthlyGoal * 12 / annualYield
+        return capital.isFinite ? capital : nil
+    }
+
+    struct ProjectionYear: Identifiable {
+        let year: Int
+        let capital: Double
+        let income: Double
+        var id: Int { year }
+    }
+
+    static func project(
+        initialCapital: Double, monthlyContribution: Double, annualYield: Double,
+        reinvestment: Double, years: Int
+    ) -> [ProjectionYear] {
+        guard (1...50).contains(years),
+              initialCapital.isFinite, initialCapital >= 0,
+              monthlyContribution.isFinite, monthlyContribution >= 0,
+              (0...1).contains(annualYield), (0...1).contains(reinvestment) else { return [] }
+        var capital = initialCapital
+        var results: [ProjectionYear] = []
+        for year in 1...years {
+            var income = 0.0
+            for _ in 1...12 {
+                let distribution = capital * annualYield / 12
+                income += distribution
+                capital += distribution * reinvestment + monthlyContribution
+            }
+            guard capital.isFinite, income.isFinite else { return [] }
+            results.append(ProjectionYear(year: year, capital: capital, income: income))
+        }
+        return results
+    }
     static func recordedAmount(amount: Double, fees: Double, afterRecordedFees: Bool) -> Double {
         afterRecordedFees ? amount - fees : amount
     }
