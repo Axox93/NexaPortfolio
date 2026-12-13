@@ -1096,6 +1096,8 @@ private struct DividendProjectionView: View {
     @State private var lowerYieldPercent = 0.0
     @State private var higherYieldPercent = 0.0
     @State private var reinvestmentPercent = 100.0
+    @AppStorage("nexa.dividends.simulationTax") private var taxPercent = 0.0
+    @AppStorage("nexa.dividends.simulationInflation") private var inflationPercent = 0.0
     @State private var years = 10
     @State private var selection: Int?
 
@@ -1124,17 +1126,19 @@ private struct DividendProjectionView: View {
             }
             amountField("Capital initial", value: $initialCapital)
             amountField("Apport de fin de mois", value: $monthlyContribution)
-            amountField("Objectif mensuel", value: $goal)
+            amountField("Objectif mensuel net", value: $goal)
             amountField("Pessimiste · rendement (%)", value: $lowerYieldPercent)
             amountField("Neutre · rendement (%)", value: $yieldPercent)
             amountField("Optimiste · rendement (%)", value: $higherYieldPercent)
+            amountField("Retenue simulée sur les dividendes (%)", value: $taxPercent)
+            amountField("Inflation annuelle (%)", value: $inflationPercent)
             Stepper("Durée · \(years) ans", value: $years, in: 1...50)
             VStack(alignment: .leading) {
                 Text("Réinvestissement · \(reinvestmentPercent.formatted(.number)) %")
                 Slider(value: $reinvestmentPercent, in: 0...100, step: 5)
                     .accessibilityLabel("Pourcentage réinvesti")
             }
-            Text("Saisis un rendement pour chaque scénario. Les trois scénarios partagent le capital, les apports et le taux de réinvestissement. Les cours et le rendement restent constants dans chaque scénario. Calcul avant fiscalité, frais et inflation.")
+            Text("Les cours, rendements et apports restent constants. La retenue saisie s’applique aux distributions avant réinvestissement. Le pouvoir d’achat est exprimé dans la monnaie d’aujourd’hui. Les frais sont exclus.")
                 .font(.footnote)
                 .foregroundStyle(AppTheme.secondaryText)
         }
@@ -1150,27 +1154,32 @@ private struct DividendProjectionView: View {
 
     private var results: some View {
         let rate = yieldPercent / 100
+        let tax = taxPercent / 100
+        let inflation = inflationPercent / 100
+        let netRate = rate * (1 - tax)
         let projected = DividendCalculationService.project(initialCapital: initialCapital,
             monthlyContribution: monthlyContribution, annualYield: rate,
-            reinvestment: reinvestmentPercent / 100, years: years)
+            reinvestment: reinvestmentPercent / 100, years: years, taxRate: tax, inflation: inflation)
         let cashOnly = DividendCalculationService.project(initialCapital: initialCapital,
-            monthlyContribution: monthlyContribution, annualYield: rate, reinvestment: 0, years: years)
+            monthlyContribution: monthlyContribution, annualYield: rate, reinvestment: 0, years: years, taxRate: tax, inflation: inflation)
         let lower = DividendCalculationService.project(initialCapital: initialCapital,
             monthlyContribution: monthlyContribution, annualYield: lowerYieldPercent / 100,
-            reinvestment: reinvestmentPercent / 100, years: years)
+            reinvestment: reinvestmentPercent / 100, years: years, taxRate: tax, inflation: inflation)
         let higher = DividendCalculationService.project(initialCapital: initialCapital,
             monthlyContribution: monthlyContribution, annualYield: higherYieldPercent / 100,
-            reinvestment: reinvestmentPercent / 100, years: years)
+            reinvestment: reinvestmentPercent / 100, years: years, taxRate: tax, inflation: inflation)
         let ordered = lowerYieldPercent <= yieldPercent && yieldPercent <= higherYieldPercent
         return Section("Résultats simulés") {
-            if !ordered || lower.isEmpty || higher.isEmpty {
+            if !(0...1).contains(tax) || !(0...1).contains(inflation) {
+                Text("Renseigne une retenue et une inflation comprises entre 0 et 100 %.")
+            } else if !ordered || lower.isEmpty || higher.isEmpty {
                 Text("Saisis trois rendements dans l’ordre croissant, entre 0 et 100 %.")
             } else {
-            if let required = DividendCalculationService.requiredCapital(monthlyGoal: goal, annualYield: rate),
+            if let required = DividendCalculationService.requiredCapital(monthlyGoal: goal, annualYield: netRate),
                yieldPercent <= 100 {
                 LabeledContent("Capital théorique nécessaire", value: required.currency(displayCurrency))
-                let reached = projected.first { $0.capital * rate / 12 >= goal }
-                let timing = initialCapital * rate / 12 >= goal
+                let reached = projected.first { $0.realCapital * netRate / 12 >= goal }
+                let timing = initialCapital * netRate / 12 >= goal
                     ? "Déjà atteint"
                     : reached.map { "Année \($0.year)" } ?? "Hors horizon"
                 if !projected.isEmpty { LabeledContent("Objectif", value: timing) }
@@ -1200,7 +1209,10 @@ private struct DividendProjectionView: View {
                 .frame(height: 180)
                 let point = projected.first { $0.year == selection } ?? last
                 LabeledContent("Capital · année \(point.year)", value: point.capital.currency(displayCurrency))
-                LabeledContent("Dividendes de l’année", value: point.income.currency(displayCurrency))
+                LabeledContent("Capital en monnaie d’aujourd’hui", value: point.realCapital.currency(displayCurrency))
+                LabeledContent("Dividendes bruts de l’année", value: point.grossIncome.currency(displayCurrency))
+                LabeledContent("Dividendes nets simulés", value: point.income.currency(displayCurrency))
+                LabeledContent("Dividendes nets en monnaie d’aujourd’hui", value: point.realIncome.currency(displayCurrency))
                 LabeledContent("Capital final sans réinvestissement", value: baseline.capital.currency(displayCurrency))
                 if let downside = lower.last, let upside = higher.last {
                     LabeledContent("Capital final pessimiste", value: downside.capital.currency(displayCurrency))

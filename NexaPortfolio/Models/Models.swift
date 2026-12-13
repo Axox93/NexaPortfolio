@@ -172,28 +172,37 @@ enum DividendCalculationService {
         let year: Int
         let capital: Double
         let income: Double
+        let grossIncome: Double
+        let realCapital: Double
+        let realIncome: Double
         var id: Int { year }
     }
 
     static func project(
         initialCapital: Double, monthlyContribution: Double, annualYield: Double,
-        reinvestment: Double, years: Int
+        reinvestment: Double, years: Int, taxRate: Double = 0, inflation: Double = 0
     ) -> [ProjectionYear] {
         guard (1...50).contains(years),
               initialCapital.isFinite, initialCapital >= 0,
               monthlyContribution.isFinite, monthlyContribution >= 0,
-              (0...1).contains(annualYield), (0...1).contains(reinvestment) else { return [] }
+              (0...1).contains(annualYield), (0...1).contains(reinvestment),
+              (0...1).contains(taxRate), (0...1).contains(inflation) else { return [] }
         var capital = initialCapital
         var results: [ProjectionYear] = []
         for year in 1...years {
             var income = 0.0
+            var grossIncome = 0.0
             for _ in 1...12 {
                 let distribution = capital * annualYield / 12
-                income += distribution
-                capital += distribution * reinvestment + monthlyContribution
+                let netDistribution = distribution * (1 - taxRate)
+                grossIncome += distribution
+                income += netDistribution
+                capital += netDistribution * reinvestment + monthlyContribution
             }
-            guard capital.isFinite, income.isFinite else { return [] }
-            results.append(ProjectionYear(year: year, capital: capital, income: income))
+            guard capital.isFinite, income.isFinite, grossIncome.isFinite else { return [] }
+            let priceIndex = pow(1 + inflation, Double(year))
+            results.append(ProjectionYear(year: year, capital: capital, income: income,
+                grossIncome: grossIncome, realCapital: capital / priceIndex, realIncome: income / priceIndex))
         }
         return results
     }

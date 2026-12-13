@@ -26,6 +26,15 @@ let zeroYield = DividendCalculationService.project(initialCapital: 100, monthlyC
     annualYield: 0, reinvestment: 1, years: 2).last
 near(zeroYield?.capital, 1300, "Apports")
 near(zeroYield?.income, 0, "Rendement nul")
+let taxed = DividendCalculationService.project(initialCapital: 1000, monthlyContribution: 0,
+    annualYield: 0.12, reinvestment: 0, years: 1, taxRate: 0.25, inflation: 0.10).first
+near(taxed?.grossIncome, 120, "Brut")
+near(taxed?.income, 90, "Net simulé")
+near(taxed?.realIncome, 90 / 1.10, "Revenu réel")
+near(taxed?.realCapital, 1000 / 1.10, "Capital réel")
+let taxedReinvestment = DividendCalculationService.project(initialCapital: 1000, monthlyContribution: 0,
+    annualYield: 0.12, reinvestment: 1, years: 1, taxRate: 0.25).first
+near(taxedReinvestment?.capital, 1000 * pow(1.0075, 12), "Réinvestissement net")
 print("Tests de calcul des dividendes réussis.")
 SWIFT
 } | swift -
