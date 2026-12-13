@@ -53,5 +53,9 @@ near(PortfolioPerformanceEngine.xirr([
 ]), 0.21, "XIRR avec apport intermédiaire")
 precondition(PortfolioPerformanceEngine.xirr([.init(date: start, amount: -100), .init(date: end, amount: -50)]) == nil)
 print("Tests de performance réussis.")
+near(PortfolioPerformanceEngine.shockImpact(exposure: 10_000, decline: 0.30), -3000, "Choc des actifs")
+near(PortfolioPerformanceEngine.shockImpact(exposure: 1000, decline: 0), 0, "Choc nul")
+near(PortfolioPerformanceEngine.concentration([10, 20, 30, 40], top: 3), 0.90, "Top 3")
+precondition(PortfolioPerformanceEngine.concentration([0, 0], top: 3) == nil)
 SWIFT
 } | swift -

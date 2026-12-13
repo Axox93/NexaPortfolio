@@ -72,6 +72,8 @@ private struct PortfolioAnalyticsView: View {
     @AppStorage("nexa.home.portfolios") private var globalScope = ""
     @AppStorage("nexa.analysis.expert") private var expert = false
     @State private var singlePortfolio: UUID?
+    @State private var capitalShock = 20
+    @State private var incomeShock = 20
 
     private var portfolios: [Portfolio] {
         if let single = allPortfolios.first(where: { $0.id == singlePortfolio }) { return [single] }
@@ -103,6 +105,12 @@ private struct PortfolioAnalyticsView: View {
                     Label("Données financières masquées", systemImage: "eye.slash").appCard()
                 } else {
                     NavigationLink {
+                        riskDetail
+                    } label: {
+                        Label("Risques et scénarios", systemImage: "shield")
+                            .frame(minHeight: 44).appCard()
+                    }
+                    NavigationLink {
                         feesDetail
                     } label: {
                         Label("Frais enregistrés", systemImage: "receipt")
@@ -130,6 +138,64 @@ private struct PortfolioAnalyticsView: View {
         }
         .background(AppTheme.background)
         .navigationTitle("Analyses")
+    }
+
+    private var riskDetail: some View {
+        let positions = portfolios.flatMap(\.holdings).filter { $0.quantity > 0 }
+        let groups = Dictionary(grouping: positions) { $0.portfolio?.currencyCode ?? $0.currencyCode }
+        return List {
+            if hideBalances {
+                Label("Montants masqués", systemImage: "eye.slash")
+            } else if groups.isEmpty {
+                Text("Aucune position ouverte dans la sélection.")
+            } else {
+                Section("Hypothèses de baisse") {
+                    Picker("Valeur des actifs", selection: $capitalShock) {
+                        ForEach([0, 10, 20, 30, 50], id: \.self) { Text("−\($0) %").tag($0) }
+                    }
+                    Picker("Dividendes annualisés", selection: $incomeShock) {
+                        ForEach([0, 10, 20, 30, 50], id: \.self) { Text("−\($0) %").tag($0) }
+                    }
+                    Text("Ces chocs indépendants s’appliquent aux actifs détenus, hors liquidités. Ils illustrent une hypothèse sans estimer sa probabilité.")
+                        .font(.footnote).foregroundStyle(AppTheme.secondaryText)
+                }
+                ForEach(groups.keys.sorted(), id: \.self) { currency in
+                    let rows = groups[currency] ?? []
+                    let exposureBySymbol = Dictionary(grouping: rows) { row in
+                        let ticker = row.symbol.uppercased()
+                        return ticker == "FDJ" ? "FDJ.PA" : ticker
+                    }.values.map { $0.reduce(0.0) { $0 + $1.marketValueInPortfolioCurrency } }
+                    let exposure = exposureBySymbol.reduce(0, +)
+                    let income = rows.reduce(0.0) { $0 + $1.estimatedAnnualDividendIncome }
+                    Section("Impact simulé · \(currency)") {
+                        if let loss = PortfolioPerformanceEngine.shockImpact(exposure: exposure, decline: Double(capitalShock) / 100), exposure > 0 {
+                            LabeledContent("Variation des actifs", value: loss.currency(currency))
+                            LabeledContent("Actifs après baisse", value: (exposure + loss).currency(currency))
+                        } else {
+                            LabeledContent("Valeur des actifs", value: "Indisponible")
+                        }
+                        if let loss = PortfolioPerformanceEngine.shockImpact(exposure: income, decline: Double(incomeShock) / 100), income > 0 {
+                            LabeledContent("Revenu annuel après baisse", value: (income + loss).currency(currency))
+                            LabeledContent("Revenu mensuel après baisse", value: ((income + loss) / 12).currency(currency))
+                        } else {
+                            LabeledContent("Revenus annualisés", value: "Aucune estimation")
+                        }
+                    }
+                    Section("Concentration directe · \(currency)") {
+                        ForEach([1, 3, 5, 10], id: \.self) { count in
+                            let share = PortfolioPerformanceEngine.concentration(exposureBySymbol, top: count)
+                            LabeledContent("Top \(count)", value: share?.formatted(.percent.precision(.fractionLength(1))) ?? "Indisponible")
+                        }
+                    }
+                }
+                Section("Historique requis") {
+                    Text("La volatilité, le drawdown et le Sharpe du portefeuille nécessitent une série de rendements neutralisant les apports et retraits.")
+                        .font(.footnote)
+                }
+            }
+        }
+        .monospacedDigit()
+        .navigationTitle("Risques et scénarios")
     }
 
     private var feesDetail: some View {

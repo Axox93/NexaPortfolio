@@ -162,6 +162,17 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum PortfolioPerformanceEngine {
+    static func shockImpact(exposure: Double, decline: Double) -> Double? {
+        guard exposure.isFinite, exposure >= 0, (0...1).contains(decline) else { return nil }
+        return -(exposure * decline)
+    }
+
+    static func concentration(_ exposures: [Double], top count: Int) -> Double? {
+        guard count > 0, exposures.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        let total = exposures.reduce(0, +)
+        guard total.isFinite, total > 0 else { return nil }
+        return exposures.sorted(by: >).prefix(count).reduce(0, +) / total
+    }
     struct Subperiod {
         let openingAfterFlow: Double
         let closingBeforeFlow: Double
