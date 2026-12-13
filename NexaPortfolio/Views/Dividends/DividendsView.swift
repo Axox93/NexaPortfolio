@@ -115,6 +115,20 @@ struct DividendsView: View {
     @AppStorage("nexa.dividends.afterFees") private var afterFees = true
     @State private var section: ProSection = .overview
     @State private var historySearch = ""
+    @State private var selectedIncomeYear: Int?
+    @AppStorage("nexa.dividends.concentrationThreshold") private var concentrationThreshold = 0.50
+
+    private struct IncomeYear: Identifiable {
+        let year: Int
+        let amount: Double
+        var id: Int { year }
+    }
+
+    private struct IncomeContributor: Identifiable {
+        let symbol: String
+        let amount: Double
+        var id: String { symbol }
+    }
 
     private enum ProSection: String, CaseIterable {
         case overview = "Aperçu"
@@ -387,6 +401,8 @@ struct DividendsView: View {
                     }
                     if section == .analysis {
                         annualizedOverview
+                        growthAnalysis
+                        concentrationAnalysis
                     }
                     if section == .history || section == .analysis {
                     Toggle("Déduire les frais enregistrés", isOn: $afterFees).appCard()
@@ -510,6 +526,110 @@ struct DividendsView: View {
                     .disabled(!eventDays.contains(day))
                     .accessibilityLabel("Détachements du \(date.formatted(date: .long, time: .omitted))")
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .appCard()
+    }
+
+    private var growthAnalysis: some View {
+        let calendar = Calendar.current
+        let currentYear = calendar.component(.year, from: .now)
+        let byCurrency = Dictionary(grouping: recordedDividendTransactions, by: \.currencyCode)
+        return VStack(alignment: .leading, spacing: 14) {
+            Label("Croissance des revenus reçus", systemImage: "chart.bar.xaxis").font(.headline)
+            if hideBalances {
+                Text("Montants masqués")
+            } else if byCurrency.isEmpty {
+                Text("Aucun paiement enregistré.")
+            } else {
+                ForEach(byCurrency.keys.sorted(), id: \.self) { currency in
+                    let byYear = Dictionary(grouping: byCurrency[currency] ?? []) {
+                        calendar.component(.year, from: $0.date)
+                    }
+                    let points = byYear.keys.sorted().map { year in
+                        IncomeYear(year: year, amount: (byYear[year] ?? []).reduce(0.0) { $0 + receivedValue($1) })
+                    }
+                    Text(currency).font(.subheadline.bold())
+                    Chart(points) { point in
+                        BarMark(x: .value("Année", point.year), y: .value("Revenus enregistrés", point.amount))
+                            .foregroundStyle(point.year == currentYear ? AppTheme.accent.opacity(0.45) : AppTheme.accent)
+                            .accessibilityLabel(String(point.year))
+                            .accessibilityValue(point.amount.currency(currency))
+                    }
+                    .chartXAxis {
+                        AxisMarks(values: .automatic(desiredCount: 5)) { value in
+                            AxisValueLabel {
+                                if let year = value.as(Int.self) { Text(String(year)) }
+                            }
+                        }
+                    }
+                    .chartXSelection(value: $selectedIncomeYear)
+                    .frame(height: 155)
+                    if let point = points.first(where: { $0.year == selectedIncomeYear }) {
+                        LabeledContent(String(point.year), value: point.amount.currency(currency))
+                    }
+                    let complete = points.filter { $0.year < currentYear }
+                    if let latest = complete.last {
+                        ForEach([1, 3, 5, 10], id: \.self) { years in
+                            let baseline = complete.first { $0.year == latest.year - years }
+                            let growth = baseline.flatMap {
+                                DividendCalculationService.annualGrowth(initial: $0.amount, final: latest.amount, years: years)
+                            }
+                            LabeledContent("Croissance annualisée · \(years) an(s)",
+                                           value: growth?.formatted(.percent.precision(.fractionLength(2))) ?? "Indisponible")
+                        }
+                    }
+                }
+                Text("Année en cours en teinte claire. Les comparaisons portent sur les années civiles écoulées et dépendent de la couverture des imports. Elles incluent l’effet des achats et des ventes.")
+                    .font(.caption).foregroundStyle(AppTheme.secondaryText)
+            }
+        }
+        .appCard()
+    }
+
+    private var concentrationAnalysis: some View {
+        let groups = Dictionary(grouping: holdings.filter { $0.estimatedAnnualDividendIncome > 0 }) {
+            $0.portfolio?.currencyCode ?? $0.currencyCode
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            Label("Concentration des revenus", systemImage: "chart.donut").font(.headline)
+            if hideBalances {
+                Text("Montants masqués")
+            } else if groups.isEmpty {
+                Text("Aucun revenu annualisé disponible.")
+            } else {
+                Picker("Seuil d’alerte pour les trois premiers titres", selection: $concentrationThreshold) {
+                    ForEach([0.25, 0.40, 0.50, 0.60, 0.75], id: \.self) { value in
+                        Text(value.formatted(.percent)).tag(value)
+                    }
+                }
+                ForEach(groups.keys.sorted(), id: \.self) { currency in
+                    let contributors = Dictionary(grouping: groups[currency] ?? [], by: \.symbol)
+                        .map { symbol, positions in
+                            IncomeContributor(symbol: symbol, amount: positions.reduce(0.0) { $0 + $1.estimatedAnnualDividendIncome })
+                        }
+                        .sorted { $0.amount > $1.amount }
+                    let total = contributors.reduce(0.0) { $0 + $1.amount }
+                    if total.isFinite && total > 0 {
+                        Text(currency).font(.subheadline.bold())
+                        Chart(contributors.prefix(5)) { contributor in
+                            BarMark(x: .value("Part des revenus", contributor.amount / total), y: .value("Titre", contributor.symbol))
+                                .foregroundStyle(AppTheme.accent)
+                                .accessibilityValue((contributor.amount / total).formatted(.percent))
+                        }
+                        .chartXAxis(.hidden)
+                        .frame(height: CGFloat(min(5, contributors.count)) * 30 + 15)
+                        ForEach([1, 3, 5], id: \.self) { count in
+                            let share = contributors.prefix(count).reduce(0.0) { $0 + $1.amount } / total
+                            LabeledContent("Top \(count)", value: share.formatted(.percent.precision(.fractionLength(1))))
+                        }
+                        let topThree = contributors.prefix(3).reduce(0.0) { $0 + $1.amount } / total
+                        if topThree >= concentrationThreshold {
+                            Label("Le top 3 atteint ton seuil de concentration.", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
                 }
             }
         }
