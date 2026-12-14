@@ -428,14 +428,19 @@ private struct LocalScreenerView: View {
         let watchlist = watched.map {
             Asset(id: $0.symbol, name: $0.displayName, yield: $0.lastUpdated == nil ? nil : $0.dividendYieldPercent)
         }
-        return Dictionary(grouping: positions + watchlist, by: \.id).values.compactMap { rows in
+        let grouped = Dictionary(grouping: positions + watchlist, by: \.id)
+        let unique: [Asset] = grouped.values.compactMap { rows in
             rows.first { $0.yield != nil } ?? rows.first
-        }.filter { asset in
-            (search.isEmpty || asset.id.localizedCaseInsensitiveContains(search) || asset.name.localizedCaseInsensitiveContains(search))
-                && (hideBalances || minimumYield == 0 || asset.yield.map { $0 >= minimumYield } == true)
-        }.sorted { lhs, rhs in
+        }
+        let filtered = unique.filter { asset in
+            let matchesName = search.isEmpty || asset.id.localizedCaseInsensitiveContains(search)
+                || asset.name.localizedCaseInsensitiveContains(search)
+            let matchesYield = hideBalances || minimumYield == 0 || (asset.yield ?? -Double.infinity) >= minimumYield
+            return matchesName && matchesYield
+        }
+        return filtered.sorted { lhs, rhs in
             if hideBalances || lhs.yield == rhs.yield { return lhs.id < rhs.id }
-            return (lhs.yield ?? -.infinity) > (rhs.yield ?? -.infinity)
+            return (lhs.yield ?? -Double.infinity) > (rhs.yield ?? -Double.infinity)
         }
     }
 
