@@ -105,6 +105,12 @@ private struct PortfolioAnalyticsView: View {
                     Label("Données financières masquées", systemImage: "eye.slash").appCard()
                 } else {
                     NavigationLink {
+                        HistoricalComparisonView()
+                    } label: {
+                        Label("Comparaison historique sur séries", systemImage: "chart.xyaxis.line")
+                            .frame(minHeight: 44).appCard()
+                    }
+                    NavigationLink {
                         AllocationTargetView(portfolios: portfolios)
                     } label: {
                         Label("Allocation cible par portefeuille", systemImage: "target")
@@ -278,6 +284,62 @@ private struct PortfolioAnalyticsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCard()
+    }
+}
+
+private struct HistoricalComparisonView: View {
+    @AppStorage("hideBalances") private var hideBalances = false
+    @State private var primary = ""
+    @State private var benchmark = ""
+    @State private var referenceName = ""
+    @State private var compatible = false
+
+    var body: some View {
+        Form {
+            if hideBalances {
+                Label("Données masquées", systemImage: "eye.slash")
+            } else {
+                Section("Séries historiques") {
+                    TextField("Nom de la référence", text: $referenceName)
+                    Text("Colle deux séries au format AAAA-MM-JJ ; niveau. Utilise des niveaux de performance corrigés des flux pour le portefeuille.")
+                        .font(.footnote)
+                    Text("Portefeuille").font(.headline)
+                    TextEditor(text: $primary).frame(minHeight: 90).accessibilityLabel("Historique du portefeuille")
+                    Text("Référence").font(.headline)
+                    TextEditor(text: $benchmark).frame(minHeight: 90).accessibilityLabel("Historique de la référence")
+                    Toggle("Même devise et même traitement des dividendes", isOn: $compatible)
+                }
+                Section("Évolution en base 100") {
+                    if compatible, let points = PortfolioPerformanceEngine.compareSeries(primary, benchmark),
+                       let last = points.last {
+                        Chart {
+                            ForEach(points) { point in
+                                LineMark(x: .value("Date", point.date), y: .value("Niveau", point.portfolio), series: .value("Série", "Portefeuille"))
+                                    .foregroundStyle(AppTheme.accent)
+                                LineMark(x: .value("Date", point.date), y: .value("Niveau", point.reference), series: .value("Série", "Référence"))
+                                    .foregroundStyle(AppTheme.accentBlue)
+                                    .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                            }
+                        }
+                        .chartYScale(domain: .automatic(includesZero: false))
+                        .frame(height: 180)
+                        LabeledContent("Portefeuille", value: (last.portfolio / 100 - 1).formatted(.percent.precision(.fractionLength(2))))
+                        LabeledContent(referenceName.isEmpty ? "Référence" : referenceName, value: (last.reference / 100 - 1).formatted(.percent.precision(.fractionLength(2))))
+                        LabeledContent("Écart", value: "\((last.portfolio - last.reference).formatted(.number.precision(.fractionLength(2)))) pts")
+                        ShareLink(item: (["Date;Portefeuille base 100;Référence base 100"] + points.map {
+                            "\($0.date.ISO8601Format());\($0.portfolio);\($0.reference)"
+                        }).joined(separator: "\n")) {
+                            Label("Exporter la comparaison CSV", systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        Text("Deux dates communes au minimum, avec des niveaux positifs et une seule ligne par date.")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Comparaison historique")
+        .onChange(of: primary) { compatible = false }
+        .onChange(of: benchmark) { compatible = false }
     }
 }
 

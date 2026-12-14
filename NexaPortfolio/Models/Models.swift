@@ -162,6 +162,42 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum PortfolioPerformanceEngine {
+    struct ComparisonPoint: Identifiable {
+        let date: Date
+        let portfolio: Double
+        let reference: Double
+        var id: Date { date }
+    }
+
+    static func compareSeries(_ primary: String, _ benchmark: String) -> [ComparisonPoint]? {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = Calendar(identifier: .gregorian)
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.dateFormat = "yyyy-MM-dd"
+        func parse(_ text: String) -> [Date: Double]? {
+            var result: [Date: Double] = [:]
+            for line in text.split(whereSeparator: \.isNewline) {
+                if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+                let columns = line.split(separator: ";", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                guard columns.count == 2, let date = format.date(from: columns[0]),
+                      format.string(from: date) == columns[0], result[date] == nil,
+                      let value = Double(columns[1].replacingOccurrences(of: ",", with: ".")),
+                      value.isFinite, value > 0 else { return nil }
+                result[date] = value
+            }
+            return result
+        }
+        guard let lhs = parse(primary), let rhs = parse(benchmark) else { return nil }
+        let dates = Set(lhs.keys).intersection(rhs.keys).sorted()
+        guard dates.count >= 2, let first = dates.first, let left = lhs[first], let right = rhs[first] else { return nil }
+        let points = dates.compactMap { date -> ComparisonPoint? in
+            guard let a = lhs[date], let b = rhs[date] else { return nil }
+            return ComparisonPoint(date: date, portfolio: a / left * 100, reference: b / right * 100)
+        }
+        return points.allSatisfy { $0.portfolio.isFinite && $0.reference.isFinite } ? points : nil
+    }
     static func statementReturns(_ text: String) -> (twr: Double?, xirr: Double?)? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
