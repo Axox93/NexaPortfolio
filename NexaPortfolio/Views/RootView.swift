@@ -428,7 +428,7 @@ private struct AnalysisReportView: View {
                     fields.append(row[4])
                 }
                 let line = String(fields.joined(separator: " · ").prefix(800)) as NSString
-                let size = line.boundingRect(with: CGSize(width: 515, height: .greatestFiniteMagnitude),
+                let size = line.boundingRect(with: CGSize(width: 515, height: CGFloat.greatestFiniteMagnitude),
                     options: .usesLineFragmentOrigin, attributes: attributes, context: nil)
                 let height = ceil(size.height) + 8
                 if y + height > 802 { beginPage() }
