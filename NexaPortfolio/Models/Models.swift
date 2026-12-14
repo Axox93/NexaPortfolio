@@ -162,6 +162,29 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum PortfolioPerformanceEngine {
+    static func overlap(_ lhs: [String: Double], _ rhs: [String: Double]) -> [String: Double] {
+        lhs.reduce(into: [:]) { shared, entry in
+            if let other = rhs[entry.key], entry.value > 0, other > 0 {
+                shared[entry.key] = min(entry.value, other)
+            }
+        }
+    }
+
+    static func composition(_ input: String) -> [String: Double]? {
+        var weights: [String: Double] = [:]
+        for line in input.split(whereSeparator: \.isNewline) {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            let columns = line.split(whereSeparator: \.isWhitespace)
+            guard columns.count == 2,
+                  let percent = Double(columns[1].replacingOccurrences(of: ",", with: ".")),
+                  percent > 0, percent <= 100 else { return nil }
+            let identifier = columns[0].uppercased()
+            guard weights[identifier] == nil else { return nil }
+            weights[identifier] = percent / 100
+        }
+        guard !weights.isEmpty, weights.values.reduce(0, +) <= 1.00000001 else { return nil }
+        return weights
+    }
     static func shockImpact(exposure: Double, decline: Double) -> Double? {
         guard exposure.isFinite, exposure >= 0, (0...1).contains(decline) else { return nil }
         return -(exposure * decline)

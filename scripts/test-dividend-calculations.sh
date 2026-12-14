@@ -57,5 +57,10 @@ near(PortfolioPerformanceEngine.shockImpact(exposure: 10_000, decline: 0.30), -3
 near(PortfolioPerformanceEngine.shockImpact(exposure: 1000, decline: 0), 0, "Choc nul")
 near(PortfolioPerformanceEngine.concentration([10, 20, 30, 40], top: 3), 0.90, "Top 3")
 precondition(PortfolioPerformanceEngine.concentration([0, 0], top: 3) == nil)
+let etfA = PortfolioPerformanceEngine.composition("MSFT 10\nAAPL 5") ?? [:]
+let etfB = PortfolioPerformanceEngine.composition("msft 6\nAAPL 8") ?? [:]
+near(PortfolioPerformanceEngine.overlap(etfA, etfB).values.reduce(0, +), 0.11, "Chevauchement partiel")
+precondition(PortfolioPerformanceEngine.composition("MSFT 70\nAAPL 40") == nil)
+precondition(PortfolioPerformanceEngine.composition("MSFT 10\nmsft 5") == nil)
 SWIFT
 } | swift -

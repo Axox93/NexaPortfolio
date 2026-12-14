@@ -105,6 +105,12 @@ private struct PortfolioAnalyticsView: View {
                     Label("Données financières masquées", systemImage: "eye.slash").appCard()
                 } else {
                     NavigationLink {
+                        ETFOverlapView()
+                    } label: {
+                        Label("Chevauchement des ETF", systemImage: "square.on.square")
+                            .frame(minHeight: 44).appCard()
+                    }
+                    NavigationLink {
                         riskDetail
                     } label: {
                         Label("Risques et scénarios", systemImage: "shield")
@@ -254,5 +260,56 @@ private struct PortfolioAnalyticsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCard()
+    }
+}
+
+private struct ETFOverlapView: View {
+    @AppStorage("hideBalances") private var hideBalances = false
+    @State private var left = ""
+    @State private var right = ""
+
+    var body: some View {
+        Form {
+            if hideBalances {
+                Label("Analyse masquée", systemImage: "eye.slash")
+            } else {
+                Section("Compositions publiées") {
+                    editor("ETF A", value: $left)
+                    editor("ETF B", value: $right)
+                    Text("Une ligne par titre, avec son ISIN ou un identifiant identique dans les deux fonds, puis son poids en pourcentage. Exemple AAPL 4,25.")
+                        .font(.footnote)
+                }
+                Section("Chevauchement des lignes saisies") {
+                    if let first = PortfolioPerformanceEngine.composition(left),
+                       let second = PortfolioPerformanceEngine.composition(right) {
+                        let overlap = PortfolioPerformanceEngine.overlap(first, second)
+                        LabeledContent("Couverture ETF A", value: first.values.reduce(0, +).formatted(.percent.precision(.fractionLength(2))))
+                        LabeledContent("Couverture ETF B", value: second.values.reduce(0, +).formatted(.percent.precision(.fractionLength(2))))
+                        LabeledContent("Poids commun", value: overlap.values.reduce(0, +).formatted(.percent.precision(.fractionLength(2))))
+                        LabeledContent("Titres communs", value: String(overlap.count))
+                        ForEach(overlap.keys.sorted { (overlap[$0] ?? 0) > (overlap[$1] ?? 0) }, id: \.self) { key in
+                            LabeledContent(key, value: (overlap[key] ?? 0).formatted(.percent.precision(.fractionLength(2))))
+                        }
+                        Text("Le calcul additionne le plus petit poids de chaque titre commun. Les titres non saisis sont exclus et les poids partiels conservent leur part du fonds.")
+                            .font(.footnote)
+                    } else {
+                        Text("Renseigne deux compositions valides. Chaque titre doit apparaître une seule fois et le total de chaque fonds doit être au plus de 100 %.")
+                            .font(.footnote)
+                    }
+                }
+            }
+        }
+        .monospacedDigit()
+        .navigationTitle("Chevauchement des ETF")
+    }
+
+    private func editor(_ title: String, value: Binding<String>) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).font(.headline)
+            TextEditor(text: value)
+                .frame(minHeight: 90)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Composition \(title)")
+        }
     }
 }
