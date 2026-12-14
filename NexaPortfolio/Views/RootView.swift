@@ -293,6 +293,9 @@ private struct HistoricalComparisonView: View {
     @State private var benchmark = ""
     @State private var referenceName = ""
     @State private var compatible = false
+    @State private var initialCapital = 0.0
+    @State private var monthlyContribution = 0.0
+    @State private var feePercent = 0.0
 
     var body: some View {
         Form {
@@ -334,6 +337,20 @@ private struct HistoricalComparisonView: View {
                     } else {
                         Text("Deux dates communes au minimum, avec des niveaux positifs et une seule ligne par date.")
                     }
+                }
+                Section("Backtest · apports identiques") {
+                    TextField("Capital initial", value: $initialCapital, format: .number).keyboardType(.decimalPad)
+                    TextField("Apport mensuel", value: $monthlyContribution, format: .number).keyboardType(.decimalPad)
+                    TextField("Frais par versement (%)", value: $feePercent, format: .number).keyboardType(.decimalPad)
+                    if compatible, let points = PortfolioPerformanceEngine.compareSeries(primary, benchmark),
+                       let result = PortfolioPerformanceEngine.replay(points, initial: initialCapital,
+                          monthly: monthlyContribution, fee: feePercent / 100) {
+                        LabeledContent("Apports cumulés", value: result.contributions.formatted(.number.precision(.fractionLength(2))))
+                        LabeledContent("Capital final du portefeuille", value: result.portfolio.formatted(.number.precision(.fractionLength(2))))
+                        LabeledContent("Capital final de la référence", value: result.reference.formatted(.number.precision(.fractionLength(2))))
+                    }
+                    Text("Simulation dans la devise commune des séries. Apport au premier point commun disponible de chaque nouveau mois. Les mois sans point commun sont ignorés.")
+                        .font(.footnote)
                 }
             }
         }

@@ -60,6 +60,10 @@ let comparison = PortfolioPerformanceEngine.compareSeries("2025-01-01;40\n2025-0
 near(comparison?.first?.reference, 100, "Base 100 commune")
 near(comparison?.last?.portfolio, 110, "Performance portefeuille")
 near(comparison?.last?.reference, 125, "Performance référence")
+let replay = comparison.flatMap { PortfolioPerformanceEngine.replay($0, initial: 1000, monthly: 100, fee: 0.01) }
+near(replay?.portfolio, 1188, "Backtest portefeuille après frais")
+near(replay?.reference, 1336.5, "Backtest référence après frais")
+near(replay?.contributions, 1100, "Backtest apports")
 near(PortfolioPerformanceEngine.shockImpact(exposure: 10_000, decline: 0.30), -3000, "Choc des actifs")
 near(PortfolioPerformanceEngine.shockImpact(exposure: 1000, decline: 0), 0, "Choc nul")
 near(PortfolioPerformanceEngine.concentration([10, 20, 30, 40], top: 3), 0.90, "Top 3")

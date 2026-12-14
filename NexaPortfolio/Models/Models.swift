@@ -169,6 +169,30 @@ enum PortfolioPerformanceEngine {
         var id: Date { date }
     }
 
+    static func replay(_ points: [ComparisonPoint], initial: Double, monthly: Double, fee: Double)
+        -> (portfolio: Double, reference: Double, contributions: Double)? {
+        guard let first = points.first, let last = points.last, initial.isFinite, initial >= 0,
+              monthly.isFinite, monthly >= 0, (0...1).contains(fee) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        var month = calendar.dateComponents([.year, .month], from: first.date)
+        var left = initial * (1 - fee) / first.portfolio
+        var right = initial * (1 - fee) / first.reference
+        var contributions = initial
+        for point in points.dropFirst() {
+            let nextMonth = calendar.dateComponents([.year, .month], from: point.date)
+            guard nextMonth != month else { continue }
+            left += monthly * (1 - fee) / point.portfolio
+            right += monthly * (1 - fee) / point.reference
+            contributions += monthly
+            month = nextMonth
+        }
+        let a = left * last.portfolio
+        let b = right * last.reference
+        guard a.isFinite, b.isFinite, contributions.isFinite else { return nil }
+        return (a, b, contributions)
+    }
+
     static func compareSeries(_ primary: String, _ benchmark: String) -> [ComparisonPoint]? {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
