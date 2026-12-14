@@ -105,6 +105,12 @@ private struct PortfolioAnalyticsView: View {
                     Label("Données financières masquées", systemImage: "eye.slash").appCard()
                 } else {
                     NavigationLink {
+                        LocalScreenerView(holdings: portfolios.flatMap(\.holdings))
+                    } label: {
+                        Label("Screener des titres détenus et suivis", systemImage: "magnifyingglass")
+                            .frame(minHeight: 44).appCard()
+                    }
+                    NavigationLink {
                         ETFOverlapView()
                     } label: {
                         Label("Chevauchement des ETF", systemImage: "square.on.square")
@@ -266,6 +272,65 @@ private struct PortfolioAnalyticsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCard()
+    }
+}
+
+private struct LocalScreenerView: View {
+    let holdings: [Holding]
+    @Query private var watched: [WatchlistItem]
+    @AppStorage("hideBalances") private var hideBalances = false
+    @AppStorage("nexa.screener.minimumYield") private var minimumYield = 0.0
+    @State private var search = ""
+
+    private struct Asset: Identifiable {
+        let id: String
+        let name: String
+        let yield: Double?
+    }
+
+    private var assets: [Asset] {
+        let positions = holdings.map {
+            Asset(id: $0.symbol, name: $0.displayName, yield: $0.lastUpdated == nil ? nil : $0.dividendYieldPercent)
+        }
+        let watchlist = watched.map {
+            Asset(id: $0.symbol, name: $0.displayName, yield: $0.lastUpdated == nil ? nil : $0.dividendYieldPercent)
+        }
+        return Dictionary(grouping: positions + watchlist, by: \.id).values.compactMap { rows in
+            rows.first { $0.yield != nil } ?? rows.first
+        }.filter { asset in
+            (search.isEmpty || asset.id.localizedCaseInsensitiveContains(search) || asset.name.localizedCaseInsensitiveContains(search))
+                && (hideBalances || minimumYield == 0 || asset.yield.map { $0 >= minimumYield } == true)
+        }.sorted { lhs, rhs in
+            if hideBalances || lhs.yield == rhs.yield { return lhs.id < rhs.id }
+            return (lhs.yield ?? -.infinity) > (rhs.yield ?? -.infinity)
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                if !hideBalances {
+                    Stepper("Rendement minimal · \(minimumYield.formatted(.number)) %",
+                            value: $minimumYield, in: 0...25, step: 0.5)
+                }
+                Text("Catalogue local des positions sélectionnées et des titres suivis.")
+                    .font(.footnote)
+            }
+            if assets.isEmpty { Text("Aucun titre correspondant.") }
+            ForEach(assets) { asset in
+                LabeledContent {
+                    if !hideBalances {
+                        Text(asset.yield.map { ($0 / 100).formatted(.percent.precision(.fractionLength(2))) } ?? "Indisponible")
+                            .monospacedDigit()
+                    }
+                } label: {
+                    Text(asset.name)
+                    Text(asset.id)
+                }
+            }
+        }
+        .searchable(text: $search, prompt: "Nom ou ticker")
+        .navigationTitle("Screener local")
     }
 }
 
