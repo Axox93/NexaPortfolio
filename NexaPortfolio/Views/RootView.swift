@@ -606,7 +606,11 @@ private struct VirtualPortfoliosView: View {
                     Section("Positions simulées") {
                         LabeledContent("Liquidités", value: account.cash.currency("EUR"))
                         ForEach(account.positions.keys.sorted(), id: \.self) { ticker in
-                            LabeledContent(ticker, value: (account.positions[ticker] ?? 0).formatted(.number))
+                            LabeledContent {
+                                Text((account.positions[ticker] ?? 0).formatted(.number))
+                            } label: {
+                                HStack { SymbolBadge(symbol: ticker); Text(ticker) }
+                            }
                         }
                     }
                     Section("Opération fictive") {
@@ -769,8 +773,13 @@ private struct LocalScreenerView: View {
                             .monospacedDigit()
                     }
                 } label: {
-                    Text(asset.name)
-                    Text(asset.id)
+                    HStack {
+                        SymbolBadge(symbol: asset.id)
+                        VStack(alignment: .leading) {
+                            Text(asset.name)
+                            Text(asset.id).font(.caption).foregroundStyle(AppTheme.secondaryText)
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import PhotosUI
+import ImageIO
 
 enum AppAppearance: String, CaseIterable, Identifiable {
     case light
@@ -224,9 +226,68 @@ struct DividendBadge: View {
     }
 }
 
-struct SymbolBadge: View {
+private actor AssetLogoService {
+    static let shared = AssetLogoService()
+    private var requests: [String: Task<Data?, Never>] = [:]
+    private var failures: [String: Date] = [:]
+    private let files: [String: String] = [
+        "AAPL": "Apple_Logo.svg",
+        "MSFT": "Microsoft_icon.svg"
+    ]
+
+    func automaticLogo(for key: String) async -> Data? {
+        guard let file = files[key] else { return nil }
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("NexaAssetLogos", isDirectory: true)
+        let cached = directory.appendingPathComponent(key + ".png")
+        if let data = try? Data(contentsOf: cached) { return data }
+        if let active = requests[key] { return await active.value }
+        if let until = failures[key], until > .now { return nil }
+        let task = Task<Data?, Never> {
+            guard let url = URL(string: "https://commons.wikimedia.org/wiki/Special:FilePath/\(file)?width=128") else { return nil }
+            var request = URLRequest(url: url, timeoutInterval: 12)
+            request.setValue("NexaPortfolio/3.2 (https://github.com/Axox93/NexaPortfolio)", forHTTPHeaderField: "User-Agent")
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  data.count <= 512_000,
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 192
+                  ] as CFDictionary),
+                  let png = UIImage(cgImage: image).pngData() else { return nil }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? png.write(to: cached, options: .atomic)
+            return png
+        }
+        requests[key] = task
+        let result = await task.value
+        requests[key] = nil
+        if result == nil { failures[key] = .now.addingTimeInterval(3600) }
+        return result
+    }
+}
+
+typealias SymbolBadge = AssetLogoView
+
+struct AssetLogoView: View {
     let symbol: String
-    var size: CGFloat = 42
+    var size: CGFloat = 38
+    @State private var downloaded: Data?
+    @State private var picking = false
+    @State private var selectedPhoto: PhotosPickerItem?
+    @AppStorage("nexa.assetLogo.revision") private var revision = 0
+
+    private var key: String {
+        let ticker = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return switch ticker {
+        case "FDJ", "FDJU", "FDJU.PA": "FDJ.PA"
+        case "VWCE.DE", "VWCE.MI", "VWCE.AS", "VWRA.L", "VWRP.L", "IE00BK5BQT80": "VWCE"
+        default: ticker
+        }
+    }
+
+    private var localKey: String { "nexa.assetLogo." + key }
 
     private var initials: String {
         String(symbol.prefix(3)).uppercased()
@@ -245,8 +306,47 @@ struct SymbolBadge: View {
             Text(initials)
                 .font(.system(size: size * 0.26, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
+            if let data = displayedLogo(revision: revision),
+               let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFit().padding(size * 0.12)
+                    .frame(width: size, height: size)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: size * 0.25))
+            }
         }
         .frame(width: size, height: size)
+        .accessibilityLabel("Logo \(symbol)")
+        .contextMenu {
+            Button("Choisir un logo", systemImage: "photo") { picking = true }
+            if UserDefaults.standard.data(forKey: localKey) != nil {
+                Button("Retirer le logo personnalisé", role: .destructive) {
+                    UserDefaults.standard.removeObject(forKey: localKey)
+                    revision += 1
+                }
+            }
+        }
+        .photosPicker(isPresented: $picking, selection: $selectedPhoto, matching: .images)
+        .task(id: selectedPhoto) {
+            guard let selectedPhoto,
+                  let data = try? await selectedPhoto.loadTransferable(type: Data.self),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 192
+                  ] as CFDictionary), !Task.isCancelled,
+                  let png = UIImage(cgImage: image).pngData() else { return }
+            UserDefaults.standard.set(png, forKey: localKey)
+            revision += 1
+        }
+        .task(id: key) {
+            downloaded = nil
+            let image = await AssetLogoService.shared.automaticLogo(for: key)
+            if !Task.isCancelled { downloaded = image }
+        }
+    }
+
+    private func displayedLogo(revision: Int) -> Data? {
+        UserDefaults.standard.data(forKey: localKey) ?? downloaded
     }
 }
 

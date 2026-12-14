@@ -115,6 +115,12 @@ struct DividendsView: View {
     @AppStorage("nexa.dividends.afterFees") private var afterFees = true
     @State private var section: ProSection = .overview
     @State private var historySearch = ""
+    @State private var historyYear = Calendar.current.component(.year, from: .now)
+    @State private var historyPortfolio = ""
+    @State private var historyBroker = ""
+    @State private var expandedHistory: [Int: Bool] = [:]
+    @State private var selectedReceivedMonth: Date?
+    private static let monthLabels = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"]
     @State private var selectedIncomeYear: Int?
     @AppStorage("nexa.dividends.concentrationThreshold") private var concentrationThreshold = 0.50
 
@@ -227,12 +233,12 @@ struct DividendsView: View {
                 points.append(DividendChartPoint(
                     month: month,
                     amount: currentAmount,
-                    series: "12 mois récents"
+                    series: "Période actuelle"
                 ))
                 points.append(DividendChartPoint(
                     month: month,
                     amount: previousAmount,
-                    series: "N-1"
+                    series: "Période précédente"
                 ))
             }
 
@@ -348,7 +354,7 @@ struct DividendsView: View {
                         AxisMarks(values: section.points.map(\.month)) { value in
                             AxisValueLabel {
                                 if let month = value.as(Date.self) {
-                                    Text(month.formatted(.dateTime.month(.abbreviated)))
+                                    Text(Self.monthLabels[Calendar.current.component(.month, from: month) - 1])
                                         .font(.system(size: 9))
                                         .rotationEffect(.degrees(-55))
                                         .frame(height: 32)
@@ -644,28 +650,91 @@ struct DividendsView: View {
     }
 
     private var completeHistory: some View {
+        let calendar = Calendar.current
+        let now = Date.now
+        let years = Set(recordedDividendTransactions.map { calendar.component(.year, from: $0.date) })
+            .union([calendar.component(.year, from: now)])
+        let brokers = Set(recordedDividendTransactions.map(brokerName)).sorted()
         let rows = recordedDividendTransactions.filter {
-            historySearch.isEmpty || $0.symbol.localizedCaseInsensitiveContains(historySearch)
-                || $0.displayName.localizedCaseInsensitiveContains(historySearch)
+            calendar.component(.year, from: $0.date) == historyYear &&
+            (historyPortfolio.isEmpty || $0.portfolio?.id.uuidString == historyPortfolio) &&
+            (historyBroker.isEmpty || brokerName($0) == historyBroker) &&
+            (historySearch.isEmpty || $0.symbol.localizedCaseInsensitiveContains(historySearch)
+                || $0.displayName.localizedCaseInsensitiveContains(historySearch))
         }
+        let months = Dictionary(grouping: rows) { calendar.component(.month, from: $0.date) }
         return LazyVStack(alignment: .leading, spacing: 12) {
-            TextField("Rechercher par nom ou ticker", text: $historySearch)
-                .textFieldStyle(.roundedBorder)
-            if rows.isEmpty { Text("Aucun dividende enregistré pour cette recherche.") }
-            ForEach(rows) { transaction in
-                VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent(transaction.displayName,
-                                   value: hideBalances ? "••••" : receivedValue(transaction).currency(transaction.currencyCode))
-                        .monospacedDigit()
-                    Text("\(transaction.symbol) · \(transaction.date.formatted(date: .abbreviated, time: .omitted))")
-                        .font(.caption).foregroundStyle(AppTheme.secondaryText)
-                    if let portfolio = transaction.portfolio {
-                        Text(portfolio.name).font(.caption).foregroundStyle(AppTheme.secondaryText)
+            Picker("Année", selection: $historyYear) {
+                ForEach(years.sorted(by: >), id: \.self) { Text(String($0)).tag($0) }
+            }
+            Picker("Portefeuille", selection: $historyPortfolio) {
+                Text("Tous dans la sélection").tag("")
+                ForEach(portfolios.filter { scopeIDs.contains($0.id) }) { Text($0.name).tag($0.id.uuidString) }
+            }
+            Picker("Courtier", selection: $historyBroker) {
+                Text("Tous").tag("")
+                ForEach(brokers, id: \.self) { Text($0).tag($0) }
+            }
+            TextField("Rechercher par nom ou ticker", text: $historySearch).textFieldStyle(.roundedBorder)
+            LabeledContent("Total \(String(historyYear))", value: historyTotal(rows))
+                .font(.headline.monospacedDigit())
+            if rows.isEmpty { Text("Aucun versement pour cette sélection.") }
+            ForEach(months.keys.sorted(by: >), id: \.self) { month in
+                let payments = months[month] ?? []
+                let key = historyYear * 100 + month
+                let isCurrent = historyYear == calendar.component(.year, from: now) && month == calendar.component(.month, from: now)
+                DisclosureGroup(isExpanded: Binding(
+                    get: { expandedHistory[key] ?? isCurrent },
+                    set: { expandedHistory[key] = $0 }
+                )) {
+                    ForEach(payments) { transaction in
+                        HStack(spacing: 8) {
+                            SymbolBadge(symbol: transaction.symbol, size: 36)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(transaction.displayName).font(.subheadline.weight(.semibold))
+                                Text("\(transaction.symbol) · \(brokerName(transaction))")
+                                Text(transaction.date.formatted(date: .abbreviated, time: .omitted))
+                            }
+                            .font(.caption)
+                            Spacer()
+                            Text(hideBalances ? "••••" : receivedValue(transaction).currency(transaction.currencyCode))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(AppTheme.positive)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(Self.monthLabels[month - 1]).font(.headline)
+                        Text("\(payments.count) versement(s) · \(historyTotal(payments))")
+                            .font(.caption).foregroundStyle(AppTheme.secondaryText)
                     }
                 }
                 .appCard()
             }
         }
+        .onChange(of: globalScope) { historyPortfolio = ""; historyBroker = "" }
+    }
+
+    private func brokerName(_ transaction: TradeTransaction) -> String {
+        switch transaction.externalSource?.split(separator: ":").first?.lowercased() {
+        case "boursobank": "BoursoBank"
+        case "trading212": "Trading 212"
+        case "degiro": "DEGIRO"
+        case "traderepublic": "Trade Republic"
+        case "revolut": "Revolut"
+        case nil: "Saisie manuelle"
+        default: "Autre import"
+        }
+    }
+
+    private func historyTotal(_ rows: [TradeTransaction]) -> String {
+        if hideBalances { return "••••" }
+        let groups = Dictionary(grouping: rows, by: \.currencyCode)
+        if groups.isEmpty { return "—" }
+        return groups.keys.sorted().map { currency in
+            (groups[currency] ?? []).reduce(0.0) { $0 + receivedValue($1) }.currency(currency)
+        }.joined(separator: " · ")
     }
 
     private var projectionCurrencies: [String] {
@@ -825,12 +894,20 @@ struct DividendsView: View {
     }
 
     private func dividendChartCard(_ section: DividendChartSection) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let calendar = Calendar.current
+        let months = Array(Set(section.points.map(\.month))).sorted()
+        let start = months.first ?? .now
+        let previousStart = calendar.date(byAdding: .year, value: -1, to: start) ?? start
+        let previousEnd = calendar.date(byAdding: .year, value: -1, to: .now) ?? .now
+        func period(_ first: Date, _ last: Date) -> String {
+            "\(first.formatted(date: .numeric, time: .omitted)) – \(last.formatted(date: .numeric, time: .omitted))"
+        }
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Évolution mensuelle", systemImage: "chart.bar.xaxis")
                         .font(.headline)
-                    Text("12 derniers mois comparés à N-1 · \(section.currencyCode)")
+                    Text("Comparaison des périodes · \(section.currencyCode)")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
                 }
@@ -838,21 +915,21 @@ struct DividendsView: View {
                 if let changePercent = section.changePercent {
                     ChangeBadge(value: changePercent)
                 } else {
-                    Text("N-1 indisponible")
+                    Text("Comparaison indisponible")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(AppTheme.secondaryText)
                 }
             }
 
-            HStack(spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
                 chartTotal(
-                    title: "12 mois récents",
+                    title: period(start, .now),
                     amount: section.currentTotal,
                     currencyCode: section.currencyCode,
                     color: AppTheme.accent
                 )
                 chartTotal(
-                    title: "N-1",
+                    title: period(previousStart, previousEnd),
                     amount: section.previousTotal,
                     currencyCode: section.currencyCode,
                     color: AppTheme.accentBlue
@@ -866,6 +943,7 @@ struct DividendsView: View {
                     .frame(maxWidth: .infinity, minHeight: 190)
                     .background(AppTheme.raisedCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
+                ScrollView(.horizontal) {
                 Chart(section.points) { point in
                     BarMark(
                         x: .value("Mois", point.month, unit: .month),
@@ -876,14 +954,20 @@ struct DividendsView: View {
                     .cornerRadius(3)
                 }
                 .chartForegroundStyleScale([
-                    "12 mois récents": AppTheme.accent,
-                    "N-1": AppTheme.accentBlue
+                    "Période actuelle": AppTheme.accent,
+                    "Période précédente": AppTheme.accentBlue
                 ])
+                .chartXSelection(value: $selectedReceivedMonth)
                 .chartXAxis {
-                    AxisMarks(values: .stride(by: .month, count: 2)) { value in
+                    AxisMarks(values: months) { value in
                         AxisGridLine().foregroundStyle(AppTheme.border)
                         AxisTick().foregroundStyle(AppTheme.secondaryText)
-                        AxisValueLabel(format: .dateTime.month(.narrow))
+                        AxisValueLabel {
+                            if let date = value.as(Date.self) {
+                                Text(Self.monthLabels[calendar.component(.month, from: date) - 1])
+                                    .font(.caption2)
+                            }
+                        }
                     }
                 }
                 .chartYAxis {
@@ -893,11 +977,20 @@ struct DividendsView: View {
                     }
                 }
                 .chartLegend(position: .bottom, alignment: .leading, spacing: 10)
-                .frame(height: 220)
+                .frame(width: 520, height: 220)
                 .accessibilityLabel("Dividendes mensuels des douze derniers mois comparés à l’année précédente en \(section.currencyCode)")
+                }
+                if let selectedReceivedMonth {
+                    ForEach(section.points.filter { calendar.isDate($0.month, equalTo: selectedReceivedMonth, toGranularity: .month) }) { point in
+                        let date = point.series == "Période actuelle" ? point.month :
+                            calendar.date(byAdding: .year, value: -1, to: point.month) ?? point.month
+                        LabeledContent(date.formatted(.dateTime.month(.wide).year()), value: point.amount.currency(section.currencyCode))
+                            .monospacedDigit()
+                    }
+                }
             }
 
-            Text("Le mois en cours est comparé à la même période du mois correspondant de N-1.")
+            Text("Fais défiler le graphique pour voir les douze mois. Touche un mois pour lire les deux montants.")
                 .font(.caption2)
                 .foregroundStyle(AppTheme.secondaryText)
         }
@@ -1022,6 +1115,7 @@ struct DividendsView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Date ex-dividende : \(dividend.date.formatted(date: .long, time: .omitted))")
 
+                SymbolBadge(symbol: dividend.holding.symbol, size: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 7) {
                         Text(dividend.holding.symbol)
