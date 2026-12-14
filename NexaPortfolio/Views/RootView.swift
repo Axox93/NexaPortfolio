@@ -105,6 +105,12 @@ private struct PortfolioAnalyticsView: View {
                     Label("Données financières masquées", systemImage: "eye.slash").appCard()
                 } else {
                     NavigationLink {
+                        AllocationTargetView(portfolios: portfolios)
+                    } label: {
+                        Label("Allocation cible par portefeuille", systemImage: "target")
+                            .frame(minHeight: 44).appCard()
+                    }
+                    NavigationLink {
                         LocalScreenerView(holdings: portfolios.flatMap(\.holdings))
                     } label: {
                         Label("Screener des titres détenus et suivis", systemImage: "magnifyingglass")
@@ -272,6 +278,71 @@ private struct PortfolioAnalyticsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCard()
+    }
+}
+
+private struct AllocationTargetView: View {
+    let portfolios: [Portfolio]
+    @AppStorage("hideBalances") private var hideBalances = false
+    @AppStorage("nexa.analysis.targets") private var savedTargets = Data()
+    @State private var budget = 0.0
+    @State private var currencySelection = ""
+
+    private var currencies: [String] { Array(Set(portfolios.map(\.currencyCode))).sorted() }
+    private var currency: String { currencySelection.isEmpty ? (currencies.first ?? "EUR") : currencySelection }
+    private var targets: [String: Double] { (try? JSONDecoder().decode([String: Double].self, from: savedTargets)) ?? [:] }
+
+    var body: some View {
+        let group = portfolios.filter { $0.currencyCode == currency }
+        let balance = group.reduce(0.0) { $0 + $1.totalValue }
+        let targetSum = group.reduce(0.0) { $0 + (targets[$1.id.uuidString] ?? 0) }
+        let valid = abs(targetSum - 100) < 0.000001 && group.allSatisfy {
+            (0...100).contains(targets[$0.id.uuidString] ?? 0) && $0.totalValue >= 0
+        } && budget.isFinite && budget >= 0 && balance.isFinite && (balance + budget).isFinite
+        let deficits = group.map { max(0, (balance + budget) * (targets[$0.id.uuidString] ?? 0) / 100 - $0.totalValue) }
+        let totalDeficit = deficits.reduce(0.0, +)
+        return Form {
+            if hideBalances {
+                Label("Montants masqués", systemImage: "eye.slash")
+            } else if portfolios.isEmpty {
+                Text("Aucun portefeuille dans la sélection.")
+            } else {
+                Section("Hypothèses") {
+                    Picker("Devise", selection: $currencySelection) {
+                        Text("Devise initiale").tag("")
+                        ForEach(currencies, id: \.self) { Text($0).tag($0) }
+                    }
+                    TextField("Nouvel apport", value: $budget, format: .number).keyboardType(.decimalPad)
+                    LabeledContent("Total des cibles", value: (targetSum / 100).formatted(.percent))
+                    Text("Répartition théorique entre portefeuilles, liquidités incluses. L’apport est réparti proportionnellement aux écarts positifs et suppose des frais nuls.")
+                        .font(.footnote)
+                }
+                ForEach(Array(group.enumerated()), id: \.element.id) { index, portfolio in
+                    Section(portfolio.name) {
+                        if balance > 0 {
+                            LabeledContent("Poids actuel", value: (portfolio.totalValue / balance).formatted(.percent.precision(.fractionLength(2))))
+                        }
+                        TextField("Cible (%)", value: Binding(
+                            get: { targets[portfolio.id.uuidString] ?? 0 },
+                            set: { value in
+                                guard value.isFinite else { return }
+                                var updated = targets
+                                updated[portfolio.id.uuidString] = value
+                                if let encoded = try? JSONEncoder().encode(updated) { savedTargets = encoded }
+                            }
+                        ), format: .number).keyboardType(.decimalPad)
+                        if valid {
+                            let adjustment = (balance + budget) * (targets[portfolio.id.uuidString] ?? 0) / 100 - portfolio.totalValue
+                            LabeledContent("Écart théorique après apport", value: adjustment.currency(currency))
+                            LabeledContent("Part de l’apport proposée", value: (totalDeficit > 0 ? budget * deficits[index] / totalDeficit : 0).currency(currency))
+                        }
+                    }
+                }
+                if !valid { Text("Les cibles doivent totaliser 100 % et les montants être positifs ou nuls.") }
+            }
+        }
+        .navigationTitle("Allocation cible")
+        .monospacedDigit()
     }
 }
 
