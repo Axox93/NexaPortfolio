@@ -232,7 +232,9 @@ private actor AssetLogoService {
     private var failures: [String: Date] = [:]
     private let files: [String: String] = [
         "AAPL": "Apple_Logo.svg",
-        "MSFT": "Microsoft_icon.svg"
+        "MSFT": "Microsoft_icon.svg",
+        "NVDA": "Nvidia_logo.svg",
+        "VWCE": "Vanguard.svg"
     ]
 
     func automaticLogo(for key: String) async -> Data? {
