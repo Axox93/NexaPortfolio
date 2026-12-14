@@ -123,6 +123,12 @@ private struct PortfolioAnalyticsView: View {
                             .frame(minHeight: 44).appCard()
                     }
                     if expert {
+                        NavigationLink {
+                            DatedPerformanceView()
+                        } label: {
+                            Label("Calculer TWR et XIRR avec mes relevés", systemImage: "chart.line.uptrend.xyaxis")
+                                .frame(minHeight: 44).appCard()
+                        }
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Performance pondérée", systemImage: "chart.line.uptrend.xyaxis").font(.headline)
                             LabeledContent("TWR", value: "Indisponible")
@@ -260,6 +266,39 @@ private struct PortfolioAnalyticsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCard()
+    }
+}
+
+private struct DatedPerformanceView: View {
+    @AppStorage("hideBalances") private var hideBalances = false
+    @State private var input = ""
+    @State private var complete = false
+
+    var body: some View {
+        Form {
+            if hideBalances {
+                Label("Données masquées", systemImage: "eye.slash")
+            } else {
+                Section("Relevés dans une devise commune") {
+                    Text("Une ligne par date au format AAAA-MM-JJ ; valeur avant flux ; flux net. Saisis les apports en positif et les retraits en négatif. La première et la dernière ligne sont des valorisations sans flux.")
+                    TextEditor(text: $input).frame(minHeight: 140)
+                        .accessibilityLabel("Historique des valorisations et flux")
+                    Toggle("Toutes les dates de flux sont présentes", isOn: $complete)
+                }
+                Section("Résultats") {
+                    if complete, let result = PortfolioPerformanceEngine.statementReturns(input) {
+                        LabeledContent("TWR sur la période", value: result.twr?.formatted(.percent.precision(.fractionLength(2))) ?? "Indisponible")
+                        LabeledContent("XIRR annuel", value: result.xirr?.formatted(.percent.precision(.fractionLength(2))) ?? "Indisponible")
+                    } else {
+                        Text("Deux dates distinctes au minimum. Les valeurs d’ouverture doivent être strictement positives. Vérifie le format et confirme la couverture des flux.")
+                    }
+                    Text("Le XIRR est réservé aux séries de flux où le signe ne change qu’une fois. Les relevés saisis sont conservés uniquement pendant cette consultation.")
+                        .font(.footnote)
+                }
+            }
+        }
+        .navigationTitle("Performance sur relevés")
+        .onChange(of: input) { complete = false }
     }
 }
 

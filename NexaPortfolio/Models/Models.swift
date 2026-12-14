@@ -162,6 +162,37 @@ enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum PortfolioPerformanceEngine {
+    static func statementReturns(_ text: String) -> (twr: Double?, xirr: Double?)? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        var rows: [(date: Date, value: Double, flow: Double)] = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            let cells = line.split(separator: ";", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard cells.count == 3, let date = formatter.date(from: cells[0]),
+                  formatter.string(from: date) == cells[0],
+                  let value = Double(cells[1].replacingOccurrences(of: ",", with: ".")),
+                  let flow = Double(cells[2].replacingOccurrences(of: ",", with: ".")),
+                  value.isFinite, flow.isFinite, value >= 0,
+                  (value + flow).isFinite, value + flow >= 0,
+                  rows.last.map({ $0.date < date }) ?? true
+            else { return nil }
+            rows.append((date, value, flow))
+        }
+        guard rows.count >= 2, let first = rows.first, let last = rows.last,
+              first.flow == 0, last.flow == 0, first.value > 0 else { return nil }
+        let periods = zip(rows, rows.dropFirst()).map {
+            Subperiod(openingAfterFlow: $0.0.value + $0.0.flow, closingBeforeFlow: $0.1.value)
+        }
+        var flows = [CashFlow(date: first.date, amount: -first.value)]
+        flows += rows.dropFirst().dropLast().map { CashFlow(date: $0.date, amount: -$0.flow) }
+        flows.append(CashFlow(date: last.date, amount: last.value))
+        return (timeWeightedReturn(periods), xirr(flows))
+    }
     static func overlap(_ lhs: [String: Double], _ rhs: [String: Double]) -> [String: Double] {
         lhs.reduce(into: [:]) { shared, entry in
             if let other = rhs[entry.key], entry.value > 0, other > 0 {
