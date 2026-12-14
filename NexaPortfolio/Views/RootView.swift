@@ -106,6 +106,10 @@ private struct PortfolioAnalyticsView: View {
                 if hideBalances {
                     Label("Données financières masquées", systemImage: "eye.slash").appCard()
                 } else {
+                    NavigationLink { VirtualPortfoliosView() } label: {
+                        Label("Portefeuilles virtuels", systemImage: "flask")
+                            .frame(minHeight: 44).appCard()
+                    }
                     NavigationLink {
                         AnalysisReportView(portfolios: portfolios)
                     } label: {
@@ -462,6 +466,10 @@ private struct HistoricalComparisonView: View {
     @State private var initialCapital = 0.0
     @State private var monthlyContribution = 0.0
     @State private var feePercent = 0.0
+    @State private var benchmarkSymbol = "^GSPC"
+    @State private var benchmarkSource = ""
+    @State private var loadingBenchmark = false
+    @State private var benchmarkError = false
 
     var body: some View {
         Form {
@@ -475,6 +483,16 @@ private struct HistoricalComparisonView: View {
                     Text("Portefeuille").font(.headline)
                     TextEditor(text: $primary).frame(minHeight: 90).accessibilityLabel("Historique du portefeuille")
                     Text("Référence").font(.headline)
+                    Picker("Indice de référence", selection: $benchmarkSymbol) {
+                        Text("S&P 500").tag("^GSPC")
+                        Text("Nasdaq 100").tag("^NDX")
+                        Text("CAC 40").tag("^FCHI")
+                    }
+                    Button("Charger 12 mois de cours") { Task { await loadBenchmark() } }
+                        .disabled(loadingBenchmark)
+                    if loadingBenchmark { ProgressView() }
+                    if benchmarkError { Text("Historique indisponible. Réessaie ou colle une série.") }
+                    if !benchmarkSource.isEmpty { Text(benchmarkSource).font(.footnote) }
                     TextEditor(text: $benchmark).frame(minHeight: 90).accessibilityLabel("Historique de la référence")
                     Toggle("Même devise et même traitement des dividendes", isOn: $compatible)
                 }
@@ -523,6 +541,112 @@ private struct HistoricalComparisonView: View {
         .navigationTitle("Comparaison historique")
         .onChange(of: primary) { compatible = false }
         .onChange(of: benchmark) { compatible = false }
+    }
+
+    @MainActor
+    private func loadBenchmark() async {
+        let end = Date.now
+        guard let start = Calendar.current.date(byAdding: .year, value: -1, to: end) else { return }
+        let symbol = benchmarkSymbol
+        loadingBenchmark = true
+        benchmarkError = false
+        defer { loadingBenchmark = false }
+        do {
+            let history = try await MarketDataClient.shared.historicalPrices(for: symbol, from: start, to: end)
+            let dateFormat = ISO8601DateFormatter()
+            dateFormat.formatOptions = [.withFullDate]
+            benchmark = history.points.map { "\(dateFormat.string(from: $0.date));\($0.price)" }.joined(separator: "\n")
+            referenceName = symbol
+            benchmarkSource = "Yahoo Finance · \(symbol) · \(history.currency) · clôtures, dividendes exclus"
+            compatible = false
+        } catch { benchmarkError = true }
+    }
+}
+
+private struct VirtualPortfoliosView: View {
+    private struct Account: Codable, Identifiable {
+        var id = UUID()
+        var name: String
+        var cash: Double
+        var positions: [String: Double] = [:]
+    }
+    @AppStorage("nexa.virtual.accounts") private var data = Data()
+    @AppStorage("hideBalances") private var hideBalances = false
+    @State private var selected: UUID?
+    @State private var name = ""
+    @State private var initial = 0.0
+    @State private var symbol = ""
+    @State private var quantity = 0.0
+    @State private var price = 0.0
+    @State private var failure = false
+
+    private var accounts: [Account] { (try? JSONDecoder().decode([Account].self, from: data)) ?? [] }
+
+    var body: some View {
+        Form {
+            if hideBalances {
+                Label("Montants masqués", systemImage: "eye.slash")
+            } else {
+                Section("Créer un portefeuille virtuel") {
+                    TextField("Nom", text: $name)
+                    TextField("Capital initial en EUR", value: $initial, format: .number).keyboardType(.decimalPad)
+                    Button("Créer") {
+                        let account = Account(name: name.trimmingCharacters(in: .whitespacesAndNewlines), cash: initial)
+                        if save(accounts + [account]) { selected = account.id; name = "" }
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !initial.isFinite || initial < 0)
+                }
+                if !accounts.isEmpty {
+                    Picker("Portefeuille virtuel", selection: $selected) {
+                        Text("Choisir").tag(UUID?.none)
+                        ForEach(accounts) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                }
+                if let account = accounts.first(where: { $0.id == selected }) {
+                    Section("Positions simulées") {
+                        LabeledContent("Liquidités", value: account.cash.currency("EUR"))
+                        ForEach(account.positions.keys.sorted(), id: \.self) { ticker in
+                            LabeledContent(ticker, value: (account.positions[ticker] ?? 0).formatted(.number))
+                        }
+                    }
+                    Section("Opération fictive") {
+                        TextField("Ticker", text: $symbol).textInputAutocapitalization(.characters)
+                        TextField("Quantité", value: $quantity, format: .number).keyboardType(.decimalPad)
+                        TextField("Prix unitaire en EUR", value: $price, format: .number).keyboardType(.decimalPad)
+                        Button("Simuler un achat") { trade(buy: true, account: account) }
+                        Button("Simuler une vente") { trade(buy: false, account: account) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Portefeuilles virtuels")
+        .alert("Opération impossible", isPresented: $failure) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Vérifie le ticker, le prix, la quantité et le solde disponible.")
+        }
+    }
+
+    private func save(_ accounts: [Account]) -> Bool {
+        guard let encoded = try? JSONEncoder().encode(accounts) else { failure = true; return false }
+        data = encoded
+        return true
+    }
+
+    private func trade(buy: Bool, account: Account) {
+        let ticker = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let amount = quantity * price
+        let available = account.positions[ticker] ?? 0
+        guard !ticker.isEmpty, quantity.isFinite, quantity > 0, price.isFinite, price > 0,
+              amount.isFinite, buy ? amount <= account.cash : quantity <= available else { failure = true; return }
+        var updated = accounts
+        guard let index = updated.firstIndex(where: { $0.id == account.id }) else { return }
+        let balance = account.cash + (buy ? -amount : amount)
+        let remaining = available + (buy ? quantity : -quantity)
+        guard balance.isFinite, remaining.isFinite else { failure = true; return }
+        updated[index].cash = balance
+        updated[index].positions[ticker] = remaining > 0 ? remaining : nil
+        if save(updated) { quantity = 0; price = 0 }
     }
 }
 

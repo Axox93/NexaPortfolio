@@ -188,12 +188,29 @@ actor MarketDataClient {
     }
 
     func historicalClose(for rawSymbol: String, around targetDate: Date) async throws -> Double {
-        let symbol = rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let calendar = Calendar(identifier: .gregorian)
         let periodStart = calendar.date(byAdding: .day, value: -10, to: targetDate) ?? targetDate
         let requestedEnd = calendar.date(byAdding: .day, value: 10, to: targetDate) ?? .now
         let latestEnd = calendar.date(byAdding: .day, value: 1, to: .now) ?? .now
         let periodEnd = min(requestedEnd, latestEnd)
+        let history = try await historicalPrices(for: rawSymbol, from: periodStart, to: periodEnd)
+        guard let closest = history.points.min(by: {
+            abs($0.date.timeIntervalSince(targetDate)) < abs($1.date.timeIntervalSince(targetDate))
+        }) else { throw MarketDataError.quoteUnavailable(rawSymbol) }
+        return closest.price
+    }
+
+    struct HistoricalPrices: Sendable {
+        struct Point: Sendable {
+            let date: Date
+            let price: Double
+        }
+        let currency: String
+        let points: [Point]
+    }
+
+    func historicalPrices(for rawSymbol: String, from periodStart: Date, to periodEnd: Date) async throws -> HistoricalPrices {
+        let symbol = rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
 
         guard let encoded = symbol.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               var components = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(encoded)")
@@ -222,19 +239,17 @@ actor MarketDataClient {
         }
         guard let result = payload.chart.result?.first,
               let timestamps = result.timestamp,
-              let closes = result.indicators.quote.first?.close
+              let closes = result.indicators.quote.first?.close,
+              let currency = result.meta.currency
         else { throw MarketDataError.quoteUnavailable(symbol) }
 
-        let targetTimestamp = targetDate.timeIntervalSince1970
-        let scale = Self.currencyScale(result.meta.currency ?? "USD")
-        let candidates = zip(timestamps, closes).compactMap { pair -> (distance: Double, price: Double)? in
-            guard let close = pair.1, close > 0 else { return nil }
-            return (abs(TimeInterval(pair.0) - targetTimestamp), close * scale)
+        let scale = Self.currencyScale(currency)
+        let points = zip(timestamps, closes).compactMap { pair -> HistoricalPrices.Point? in
+            guard let close = pair.1, close > 0, close.isFinite else { return nil }
+            return HistoricalPrices.Point(date: Date(timeIntervalSince1970: TimeInterval(pair.0)), price: close * scale)
         }
-        guard let closest = candidates.min(by: { $0.distance < $1.distance }) else {
-            throw MarketDataError.quoteUnavailable(symbol)
-        }
-        return closest.price
+        guard !points.isEmpty else { throw MarketDataError.quoteUnavailable(symbol) }
+        return HistoricalPrices(currency: Self.normalizedCurrency(currency), points: points)
     }
 
     func search(_ query: String) async throws -> [SymbolSearchResult] {
