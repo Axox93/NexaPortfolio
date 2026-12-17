@@ -201,14 +201,13 @@ actor MarketDataClient {
     func historicalClose(for rawSymbol: String, around targetDate: Date) async throws -> Double {
         let calendar = Calendar(identifier: .gregorian)
         let periodStart = calendar.date(byAdding: .day, value: -10, to: targetDate) ?? targetDate
-        let requestedEnd = calendar.date(byAdding: .day, value: 10, to: targetDate) ?? .now
-        let latestEnd = calendar.date(byAdding: .day, value: 1, to: .now) ?? .now
-        let periodEnd = min(requestedEnd, latestEnd)
+        // Exclude the target day: daily candles are timestamped before the close.
+        let periodEnd = calendar.startOfDay(for: targetDate)
         let history = try await historicalPrices(for: rawSymbol, from: periodStart, to: periodEnd)
-        guard let closest = history.points.min(by: {
-            abs($0.date.timeIntervalSince(targetDate)) < abs($1.date.timeIntervalSince(targetDate))
+        guard let reference = history.points.filter({ $0.date < periodEnd }).max(by: {
+            $0.date < $1.date
         }) else { throw MarketDataError.quoteUnavailable(rawSymbol) }
-        return closest.price
+        return reference.price
     }
 
     struct HistoricalPrices: Sendable {
@@ -448,7 +447,9 @@ final class MarketDataStore: ObservableObject {
         }
         guard let date else { return nil }
 
-        let recentTransactions = transactions.filter { $0.date >= date }
+        let isOneDay = Date.now.timeIntervalSince(date) <= 2 * 86_400
+        let transactionStart = isOneDay ? date : Calendar.current.startOfDay(for: date)
+        let recentTransactions = transactions.filter { $0.date >= transactionStart && $0.date <= .now }
         if recentTransactions.contains(where: isShareAdjustment) {
             // Sans historique précis du ratio de split/fusion, mieux vaut ne pas publier
             // une performance trompeuse pour cette période.
@@ -473,7 +474,6 @@ final class MarketDataStore: ObservableObject {
         startingQuantities = startingQuantities.filter { $0.value > 0.000_000_1 }
 
         var startingPrices: [String: Double] = [:]
-        let isOneDay = Date.now.timeIntervalSince(date) <= 2 * 86_400
         if isOneDay {
             for holding in holdings where holding.previousClose > 0 {
                 startingPrices[holding.symbol.uppercased()] = holding.previousClose
