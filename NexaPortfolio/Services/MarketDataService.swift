@@ -431,7 +431,10 @@ final class MarketDataStore: ObservableObject {
     ) async -> PortfolioPerformanceSnapshot? {
         let targetCurrency = portfolioCurrencyCode.uppercased()
         let currencies = Set(
-            transactions.map { normalizedCurrency($0.currencyCode) }
+            transactions.filter { transaction in
+                guard let date else { return true }
+                return transaction.date >= Calendar.current.startOfDay(for: date) && transaction.date <= .now
+            }.map { normalizedCurrency($0.currencyCode) }
                 + holdings.map { normalizedCurrency($0.currencyCode) }
         )
         guard let rates = await fxRates(for: currencies, to: targetCurrency, holdings: holdings) else {

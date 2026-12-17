@@ -158,6 +158,7 @@ struct DividendsView: View {
         DividendCalculationService.recordedAmount(amount: transaction.grossAmount, fees: transaction.fees, afterRecordedFees: afterFees)
     }
     @AppStorage("nexa.dividends.calendar") private var showCalendar = false
+    @AppStorage("nexa.dividends.paymentDates") private var showPaymentDates = true
     @State private var selectedCalendarDay: Date?
     @AppStorage("dividends.historyPeriod") private var historyPeriodRawValue = DividendHistoryPeriod.sixMonths.rawValue
 
@@ -434,6 +435,14 @@ struct DividendsView: View {
                     recentReceivedCard
                     }
                     if section == .calendar {
+                    Picker("Type de date", selection: $showPaymentDates) {
+                        Text("Versements").tag(true)
+                        Text("Détachements").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    if showPaymentDates {
+                        paymentSchedule
+                    } else {
                     introductionCard
                     Picker("Présentation des détachements", selection: $showCalendar) {
                         Text("Liste").tag(false)
@@ -466,6 +475,7 @@ struct DividendsView: View {
                         .font(.footnote)
                         .foregroundStyle(AppTheme.secondaryText)
                         .padding(.horizontal, 4)
+                    }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -506,6 +516,32 @@ struct DividendsView: View {
         } message: {
             Text(marketData.errorMessage ?? "")
         }
+    }
+
+    private var paymentSchedule: some View {
+        let calendar = Calendar.current
+        let payments = transactions.filter { transaction in
+            transaction.kind == .dividend && transaction.grossAmount > 0 &&
+                (transaction.portfolio.map { scopeIDs.contains($0.id) } ?? globalScope.isEmpty)
+        }
+        let groups = Dictionary(grouping: payments) {
+            calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Dates de versement enregistrées").font(.headline)
+            Text("Les dates de paiement futures apparaissent lorsqu’un versement daté est enregistré. La source des cours fournit les détachements.")
+                .font(.footnote).foregroundStyle(AppTheme.secondaryText)
+            if groups.isEmpty { Text("Aucun versement daté dans cette sélection.") }
+            ForEach(groups.keys.sorted(by: >), id: \.self) { month in
+                DisclosureGroup(month.formatted(.dateTime.month(.wide).year())) {
+                    ForEach(groups[month] ?? []) { payment in
+                        receivedDividendRow(payment)
+                        if payment.date > .now { Text("Versement à venir").font(.caption) }
+                    }
+                }
+            }
+        }
+        .appCard()
     }
 
     private func calendarGrid(_ section: DividendMonthSection) -> some View {

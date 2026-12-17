@@ -78,14 +78,44 @@ struct DashboardView: View {
         }.joined(separator: " · ")
         return [
             HomeMetric(title: "Coût des positions", value: amount(portfolios.reduce(0) { $0 + $1.costBasis }), explanation: "Coût des titres encore détenus, calculé avec leur prix de revient. Le capital net investi nécessite un historique des apports, retraits et transferts."),
-            HomeMetric(title: "Performance totale", value: selectedPerformancePeriod == .sinceInception ? (displayedPerformance.map { amount($0.amount) } ?? "Indisponible") : "Voir Depuis le début", explanation: "Choisis Depuis le début dans le sélecteur de performance. Le résultat dépend de la couverture de l’historique importé."),
             HomeMetric(title: "Plus-value latente", value: amount(totalGain), explanation: "Valeur actuelle des positions ouvertes moins leur coût."),
-            HomeMetric(title: "Plus-value réalisée", value: "Indisponible", explanation: "Une mesure consolidée nécessite de connaître le prix de revient des titres vendus et de pouvoir rapprocher les transferts."),
+            HomeMetric(title: "Plus-value réalisée", value: realizedSales, explanation: "Résultat des ventes rapprochées des achats enregistrés, au coût moyen et après frais. Les devises restent séparées. Une vente sans coût documenté rend le total indisponible."),
             HomeMetric(title: "Dividendes reçus", value: receivedValue.isEmpty ? "Aucun enregistrement" : receivedValue, explanation: "Dividendes enregistrés, nets des frais saisis, regroupés par devise de transaction."),
             HomeMetric(title: "Dividendes annualisés", value: holdings.isEmpty ? "Indisponible" : amount(estimatedAnnualDividendIncome), explanation: "Montants des douze derniers mois par titre, appliqués aux quantités détenues aujourd’hui."),
             HomeMetric(title: "Rendement actuel", value: holdings.isEmpty || hasMixedCurrencies ? "Indisponible" : (portfolioDividendYieldPercent / 100).formatted(.percent.precision(.fractionLength(2))), explanation: "Dividendes annualisés rapportés à la valeur de marché des positions."),
             HomeMetric(title: "Moyenne mensuelle", value: holdings.isEmpty ? "Indisponible" : amount(estimatedAnnualDividendIncome / 12), explanation: "Estimation annualisée divisée par douze. Les détachements peuvent être répartis de façon irrégulière.")
         ]
+    }
+
+    private var realizedSales: String {
+        var totals: [String: Double] = [:]
+        for portfolio in portfolios {
+            let groups = Dictionary(grouping: portfolio.transactions.filter { $0.kind != .dividend && $0.date <= .now }, by: \.symbol)
+            for trades in groups.values where trades.contains(where: { $0.kind == .sell }) {
+                guard Set(trades.map(\.currencyCode)).count == 1,
+                      let currency = trades.first?.currencyCode,
+                      trades.allSatisfy({ $0.price > 0 && $0.quantity > 0 })
+                else { return "Indisponible · historique incomplet" }
+                var quantity = 0.0
+                var cost = 0.0
+                for trade in trades.sorted(by: { $0.date < $1.date }) {
+                    if trade.kind == .buy {
+                        quantity += trade.quantity
+                        cost += trade.grossAmount + trade.fees
+                    } else {
+                        guard quantity > 0, trade.quantity <= quantity + 0.00000001 else {
+                            return "Indisponible · achats manquants"
+                        }
+                        let allocated = cost * min(1, trade.quantity / quantity)
+                        totals[currency, default: 0] += trade.grossAmount - trade.fees - allocated
+                        cost -= allocated
+                        quantity = max(0, quantity - trade.quantity)
+                    }
+                }
+            }
+        }
+        return totals.isEmpty ? "Aucune vente enregistrée" :
+            totals.keys.sorted().map { totals[$0, default: 0].currency($0) }.joined(separator: " · ")
     }
 
     private let sectionNames = [
