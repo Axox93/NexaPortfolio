@@ -83,10 +83,21 @@ actor MarketDataClient {
         let quoteScale = Self.currencyScale(rawCurrency)
         let normalizedCurrency = Self.normalizedCurrency(rawCurrency)
         let price = rawPrice * quoteScale
-        let previousClose = (result.meta.chartPreviousClose
-            ?? result.meta.previousClose
-            ?? closes.dropLast().last
-            ?? rawPrice) * quoteScale
+        let marketTime = result.meta.regularMarketTime ?? result.timestamp?.last
+        var exchangeCalendar = Calendar(identifier: .gregorian)
+        exchangeCalendar.timeZone = result.meta.exchangeTimezoneName.flatMap { TimeZone(identifier: $0) }
+            ?? TimeZone(secondsFromGMT: 0)!
+        let previousSessionClose: Double? = marketTime.flatMap { time in
+            let sessionStart = exchangeCalendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(time)))
+            let samples = zip(result.timestamp ?? [], result.indicators.quote.first?.close ?? [])
+            return samples.reversed().compactMap { sample -> Double? in
+                guard TimeInterval(sample.0) < sessionStart.timeIntervalSince1970,
+                      let close = sample.1, close.isFinite, close > 0 else { return nil }
+                return close
+            }.first
+        }
+        // chartPreviousClose can refer to the beginning of the requested one-year range.
+        let previousClose = (previousSessionClose ?? result.meta.previousClose ?? 0) * quoteScale
         let timestamp = result.meta.regularMarketTime
             .map { Date(timeIntervalSince1970: TimeInterval($0)) }
             ?? .now
@@ -682,6 +693,7 @@ private struct YahooChartResponse: Decodable {
         let longName: String?
         let regularMarketPrice: Double?
         let regularMarketTime: Int?
+        let exchangeTimezoneName: String?
         let chartPreviousClose: Double?
         let previousClose: Double?
     }
