@@ -260,7 +260,7 @@ struct PortfolioView: View {
                 summaryMetric("Liquidités", visibleAmount(portfolio.cashBalance, currency: portfolio.currencyCode))
                 Spacer()
                 summaryMetric(
-                    "Non réalisé",
+                    "Gain/perte latente",
                     visibleAmount(portfolio.unrealizedGain, currency: portfolio.currencyCode),
                     color: portfolio.unrealizedGain >= 0 ? AppTheme.positive : AppTheme.negative
                 )

@@ -62,10 +62,26 @@ private struct DividendChartPoint: Identifiable {
     let month: Date
     let amount: Double
     let series: String
+    let rows: [DividendDetailRow]
+
+    var detailMonth: Date {
+        series == "Période précédente"
+            ? Calendar.current.date(byAdding: .year, value: -1, to: month) ?? month : month
+    }
 
     var id: String {
         "\(Int(month.timeIntervalSince1970))-\(series)"
     }
+}
+
+private struct DividendDetailRow: Identifiable {
+    let id: String
+    let symbol: String
+    let name: String
+    let portfolio: String
+    let date: Date
+    let amount: Double
+    let details: [String]
 }
 
 private struct DividendChartSection: Identifiable {
@@ -110,7 +126,6 @@ struct DividendsView: View {
     @Query(sort: \TradeTransaction.date, order: .reverse) private var transactions: [TradeTransaction]
 
     @AppStorage("hideBalances") private var hideBalances = false
-    @State private var selectedForecastMonth: Date?
     @AppStorage("nexa.home.portfolios") private var globalScope = ""
     @AppStorage("nexa.dividends.afterFees") private var afterFees = true
     @State private var section: ProSection = .overview
@@ -119,7 +134,10 @@ struct DividendsView: View {
     @State private var historyPortfolio = ""
     @State private var historyBroker = ""
     @State private var expandedHistory: [Int: Bool] = [:]
-    @State private var selectedReceivedMonth: Date?
+    @State private var monthDetail: String?
+    @State private var detailPoints: [DividendChartPoint] = []
+    @State private var detailCurrency = ""
+    @State private var detailPortfolio = ""
     private static let monthLabels = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"]
     @State private var selectedIncomeYear: Int?
     @AppStorage("nexa.dividends.concentrationThreshold") private var concentrationThreshold = 0.50
@@ -214,7 +232,7 @@ struct DividendsView: View {
             var previousTotal = 0.0
 
             for month in months {
-                let currentAmount = recordedAmount(
+                let currentRows = recordedRows(
                     currencyCode: currencyCode,
                     month: month,
                     upperBound: month == currentMonth ? now : nil
@@ -223,23 +241,25 @@ struct DividendsView: View {
                 let previousUpperBound = month == currentMonth
                     ? calendar.date(byAdding: .year, value: -1, to: now)
                     : nil
-                let previousAmount = recordedAmount(
+                let previousRows = recordedRows(
                     currencyCode: currencyCode,
                     month: previousMonth,
                     upperBound: previousUpperBound
                 )
 
+                let currentAmount = currentRows.reduce(0.0) { $0 + $1.amount }
+                let previousAmount = previousRows.reduce(0.0) { $0 + $1.amount }
                 currentTotal += currentAmount
                 previousTotal += previousAmount
                 points.append(DividendChartPoint(
                     month: month,
                     amount: currentAmount,
-                    series: "Période actuelle"
+                    series: "Période actuelle", rows: currentRows
                 ))
                 points.append(DividendChartPoint(
                     month: month,
                     amount: previousAmount,
-                    series: "Période précédente"
+                    series: "Période précédente", rows: previousRows
                 ))
             }
 
@@ -292,7 +312,7 @@ struct DividendsView: View {
         else { return [] }
 
         let months = (0..<12).compactMap { calendar.date(byAdding: .month, value: $0, to: start) }
-        var totals: [String: [Date: Double]] = [:]
+        var totals: [String: [Date: [DividendDetailRow]]] = [:]
         for dividend in upcomingDividends where dividend.estimatedAmount > 0 && dividend.date < end {
             let cadence: Int?
             switch dividend.holding.dividendPaymentsLastTwelveMonths {
@@ -305,7 +325,15 @@ struct DividendsView: View {
             var occurrence = 0
             while date < end {
                 if let month = calendar.dateInterval(of: .month, for: date)?.start {
-                    totals[dividend.portfolioCurrencyCode, default: [:]][month, default: 0] += dividend.estimatedAmount
+                    let holding = dividend.holding
+                    let status = occurrence > 0 || holding.nextDividendDateIsEstimated ? "Détachement estimé" : "Détachement annoncé"
+                    let row = DividendDetailRow(id: "\(holding.id)-\(occurrence)", symbol: holding.symbol,
+                        name: holding.displayName, portfolio: holding.portfolio?.name ?? "Portefeuille", date: date,
+                        amount: dividend.estimatedAmount,
+                        details: [status, "Paiement : à confirmer",
+                                  "\(holding.quantity.formatted(.number)) titres actuellement détenus",
+                                  "\(dividend.estimatedPerShare.currency(holding.currencyCode)) estimé par titre"])
+                    totals[dividend.portfolioCurrencyCode, default: [:]][month, default: []].append(row)
                 }
                 occurrence += 1
                 guard let cadence,
@@ -319,8 +347,11 @@ struct DividendsView: View {
             let amounts = totals[currency] ?? [:]
             return DividendChartSection(
                 currencyCode: currency,
-                points: months.map { DividendChartPoint(month: $0, amount: amounts[$0] ?? 0, series: "Prévision") },
-                currentTotal: amounts.values.reduce(0, +),
+                points: months.map { month in
+                    let rows = amounts[month] ?? []
+                    return DividendChartPoint(month: month, amount: rows.reduce(0.0) { $0 + $1.amount }, series: "Prévision", rows: rows)
+                },
+                currentTotal: amounts.values.flatMap { $0 }.reduce(0.0) { $0 + $1.amount },
                 previousTotal: 0
             )
         }
@@ -350,7 +381,7 @@ struct DividendsView: View {
                         .accessibilityLabel(point.month.formatted(.dateTime.month(.wide).year()))
                         .accessibilityValue(point.amount.currency(section.currencyCode))
                     }
-                    .chartXSelection(value: $selectedForecastMonth)
+                    .chartOverlay { proxy in monthTapOverlay(proxy, section: section) }
                     .chartXAxis {
                         AxisMarks(values: section.points.map(\.month)) { value in
                             AxisValueLabel {
@@ -364,14 +395,10 @@ struct DividendsView: View {
                         }
                     }
                     .frame(height: 190)
-                    if let selectedForecastMonth,
-                       let point = section.points.first(where: { Calendar.current.isDate($0.month, equalTo: selectedForecastMonth, toGranularity: .month) }) {
-                        LabeledContent(point.month.formatted(.dateTime.month(.wide).year()), value: point.amount.currency(section.currencyCode))
-                            .font(.subheadline.monospacedDigit())
-                    }
                     ScrollView(.horizontal) {
                         HStack(spacing: 12) {
                             ForEach(section.points) { point in
+                                Button { openMonth(point, section: section) } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(point.month.formatted(.dateTime.month(.abbreviated).year()))
                                         .foregroundStyle(AppTheme.secondaryText)
@@ -379,6 +406,9 @@ struct DividendsView: View {
                                         .fontWeight(.semibold)
                                 }
                                 .font(.caption2)
+                                .frame(minHeight: 44)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -484,6 +514,10 @@ struct DividendsView: View {
             .refreshable { await refreshQuotes() }
         }
         .navigationTitle("Dividendes")
+        .sheet(isPresented: Binding(get: { monthDetail != nil }, set: { if !$0 { monthDetail = nil } })) {
+            NavigationStack { monthDetailContent }
+                .presentationDetents([.large])
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -993,7 +1027,7 @@ struct DividendsView: View {
                     "Période actuelle": AppTheme.accent,
                     "Période précédente": AppTheme.accentBlue
                 ])
-                .chartXSelection(value: $selectedReceivedMonth)
+                .chartOverlay { proxy in monthTapOverlay(proxy, section: section) }
                 .chartXAxis {
                     AxisMarks(values: months) { value in
                         AxisGridLine().foregroundStyle(AppTheme.border)
@@ -1016,14 +1050,6 @@ struct DividendsView: View {
                 .frame(width: 520, height: 220)
                 .accessibilityLabel("Dividendes mensuels des douze derniers mois comparés à l’année précédente en \(section.currencyCode)")
                 }
-                if let selectedReceivedMonth {
-                    ForEach(section.points.filter { calendar.isDate($0.month, equalTo: selectedReceivedMonth, toGranularity: .month) }) { point in
-                        let date = point.series == "Période actuelle" ? point.month :
-                            calendar.date(byAdding: .year, value: -1, to: point.month) ?? point.month
-                        LabeledContent(date.formatted(.dateTime.month(.wide).year()), value: point.amount.currency(section.currencyCode))
-                            .monospacedDigit()
-                    }
-                }
             }
 
             Text("Fais défiler le graphique pour voir les douze mois. Touche un mois pour lire les deux montants.")
@@ -1044,16 +1070,111 @@ struct DividendsView: View {
         }
     }
 
-    private func recordedAmount(currencyCode: String, month: Date, upperBound: Date?) -> Double {
+    private func openMonth(_ point: DividendChartPoint, section: DividendChartSection) {
+        guard !hideBalances else { return }
+        detailPoints = section.points.sorted { $0.detailMonth < $1.detailMonth }
+        detailCurrency = section.currencyCode
+        detailPortfolio = ""
+        monthDetail = point.id
+    }
+
+    private func monthTapOverlay(_ proxy: ChartProxy, section: DividendChartSection) -> some View {
+        GeometryReader { geometry in
+            Color.clear.contentShape(Rectangle()).gesture(
+                SpatialTapGesture().onEnded { tap in
+                    guard let anchor = proxy.plotFrame else { return }
+                    let frame = geometry[anchor]
+                    guard frame.contains(tap.location),
+                          let day: Date = proxy.value(atX: tap.location.x - frame.minX) else { return }
+                    let points = section.points.filter {
+                        Calendar.current.isDate($0.month, equalTo: day, toGranularity: .month)
+                    }
+                    let range = Calendar.current.dateInterval(of: .month, for: day)
+                    let middle = range.map { $0.start.addingTimeInterval($0.duration / 2) } ?? day
+                    let previous = proxy.position(forX: middle).map { tap.location.x - frame.minX > $0 } ?? false
+                    if let point = (previous ? points.last : points.first) { openMonth(point, section: section) }
+                }
+            )
+        }
+    }
+
+    @ViewBuilder private var monthDetailContent: some View {
+        if hideBalances {
+            Label("Montants masqués", systemImage: "eye.slash")
+        } else if let index = detailPoints.firstIndex(where: { $0.id == monthDetail }) {
+            let point = detailPoints[index]
+            let forecast = point.series == "Prévision"
+            let portfolios = Set(point.rows.map(\.portfolio)).sorted()
+            let rows = point.rows.filter { detailPortfolio.isEmpty || $0.portfolio == detailPortfolio }
+                .sorted { $0.date < $1.date }
+            List {
+                Section {
+                    HStack {
+                        Button("Mois précédent", systemImage: "chevron.left") {
+                            detailPortfolio = ""; monthDetail = detailPoints[index - 1].id
+                        }.labelStyle(.iconOnly).disabled(index == 0)
+                        Spacer()
+                        Text(point.detailMonth.formatted(.dateTime.month(.wide).year())).font(.headline)
+                        Spacer()
+                        Button("Mois suivant", systemImage: "chevron.right") {
+                            detailPortfolio = ""; monthDetail = detailPoints[index + 1].id
+                        }.labelStyle(.iconOnly).disabled(index + 1 == detailPoints.count)
+                    }
+                    .buttonStyle(.borderless)
+                    LabeledContent(forecast ? "Total projeté par détachement" : "Total reçu",
+                                   value: point.amount.currency(detailCurrency)).monospacedDigit()
+                    LabeledContent(forecast ? "Échéances projetées" : "Écritures enregistrées", value: String(point.rows.count))
+                    if forecast {
+                        Text("Les dates de paiement sont à confirmer. Ce total utilise le mois de détachement.")
+                            .font(.footnote)
+                    }
+                    Picker("Portefeuille", selection: $detailPortfolio) {
+                        Text("Tous").tag("")
+                        ForEach(portfolios, id: \.self) { Text($0).tag($0) }
+                    }
+                    if !detailPortfolio.isEmpty {
+                        LabeledContent("Sous-total filtré", value: rows.reduce(0.0) { $0 + $1.amount }.currency(detailCurrency))
+                    }
+                }
+                Section("Détail") {
+                    if rows.isEmpty { Text("Aucune ligne pour ce mois.") }
+                    ForEach(rows) { row in
+                        HStack(alignment: .top) {
+                            SymbolBadge(symbol: row.symbol, size: 36)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.name).font(.headline)
+                                Text("\(row.symbol) · \(row.portfolio)").font(.caption)
+                                Text(row.date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                                ForEach(row.details, id: \.self) { Text($0).font(.caption) }
+                            }
+                            Spacer(minLength: 4)
+                            Text(row.amount.currency(detailCurrency)).font(.subheadline.monospacedDigit())
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Dividendes du mois")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Fermer") { monthDetail = nil } }
+        }
+    }
+
+    private func recordedRows(currencyCode: String, month: Date, upperBound: Date?) -> [DividendDetailRow] {
         let calendar = Calendar.current
-        guard let end = calendar.date(byAdding: .month, value: 1, to: month) else { return 0 }
-        return recordedDividendTransactions.reduce(0) { total, transaction in
+        guard let end = calendar.date(byAdding: .month, value: 1, to: month) else { return [] }
+        return recordedDividendTransactions.compactMap { transaction in
             guard transaction.currencyCode.uppercased() == currencyCode,
                   transaction.date >= month,
                   transaction.date < end,
                   upperBound.map({ transaction.date <= $0 }) ?? true
-            else { return total }
-            return total + receivedValue(transaction)
+            else { return nil }
+            return DividendDetailRow(id: transaction.id.uuidString, symbol: transaction.symbol,
+                name: transaction.displayName, portfolio: transaction.portfolio?.name ?? "Portefeuille",
+                date: transaction.date, amount: receivedValue(transaction),
+                details: ["Reçu · \(transaction.date.formatted(date: .abbreviated, time: .omitted))",
+                          "Détachement : à confirmer",
+                          "Montant enregistré : \(transaction.grossAmount.currency(currencyCode))",
+                          "Frais enregistrés : \(transaction.fees.currency(currencyCode))"])
         }
     }
 

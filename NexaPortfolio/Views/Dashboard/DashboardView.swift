@@ -279,8 +279,8 @@ struct DashboardView: View {
 
             ScrollView {
                 LazyVStack(spacing: 18) {
-                    heroCard
                     scopeMenu
+                    heroCard
                     ForEach(orderedSections.filter { !hiddenSections.split(separator: ",").contains(Substring($0)) }, id: \.self) { section in
                         homeSection(section)
                     }
@@ -593,7 +593,7 @@ struct DashboardView: View {
                     unavailablePerformanceMetric
                 }
                 if !hasMixedCurrencies {
-                    metric(title: "Non réalisé", value: totalGain, color: totalGain >= 0 ? AppTheme.positive : AppTheme.negative)
+                    metric(title: "Gain/perte latente", value: totalGain, color: totalGain >= 0 ? AppTheme.positive : AppTheme.negative)
                 }
             }
             }
@@ -908,7 +908,9 @@ struct DashboardView: View {
 
     private var valuationCard: some View {
         let days = ["1J": 1, "1S": 7, "1M": 30, "3M": 90, "6M": 180, "1A": 365]
-        let cutoff = days[historyRange].map { Date.now.addingTimeInterval(-Double($0) * 86_400) } ?? .distantPast
+        let cutoff = historyRange == "YTD"
+            ? Calendar.current.dateInterval(of: .year, for: .now)?.start ?? .distantPast
+            : days[historyRange].map { Date.now.addingTimeInterval(-Double($0) * 86_400) } ?? .distantPast
         let points = valuations.filter { $0.scope == valuationScope && $0.date >= cutoff }
         return VStack(alignment: .leading, spacing: 12) {
             Text("Historique de valorisation").font(.headline)
@@ -944,9 +946,9 @@ struct DashboardView: View {
                 .frame(height: 180)
             }
             Picker("Période de valorisation", selection: $historyRange) {
-                ForEach(["1J", "1S", "1M", "3M", "6M", "1A", "Tout"], id: \.self) { Text($0) }
+                ForEach(["1J", "1S", "1M", "3M", "6M", "1A", "YTD", "Max"], id: \.self) { Text($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .onChange(of: historyRange) { historySelection = nil }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

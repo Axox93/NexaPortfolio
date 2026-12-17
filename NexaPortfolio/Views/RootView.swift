@@ -33,7 +33,7 @@ struct RootView: View {
             .tag(NexaTab.dividends)
 
             NavigationStack {
-                PortfolioAnalyticsView()
+                AllocationOverview()
             }
             .tabItem { Label("Analyses", systemImage: "chart.bar.xaxis") }
             .tag(NexaTab.analytics)
@@ -44,6 +44,7 @@ struct RootView: View {
                         NavigationLink { WatchlistsView() } label: { Label("Listes de surveillance", systemImage: "star") }
                     }
                     Section("Application") {
+                        NavigationLink { PortfolioAnalyticsView() } label: { Label("Exporter PDF / CSV", systemImage: "doc.text") }
                         NavigationLink { SettingsView() } label: { Label("Réglages et sauvegardes", systemImage: "gearshape") }
                     }
                 }
@@ -64,6 +65,41 @@ struct RootView: View {
             modelContext.insert(Watchlist(name: "À surveiller"))
         }
         try? modelContext.save()
+    }
+}
+
+private struct AllocationOverview: View {
+    @Query(sort: \Portfolio.createdAt) private var portfolios: [Portfolio]
+    @AppStorage("hideBalances") private var hideBalances = false
+    @AppStorage("nexa.home.portfolios") private var scope = ""
+
+    var body: some View {
+        let ids = Set(scope.split(separator: ",").map(String.init))
+        let matches = portfolios.filter { ids.contains($0.id.uuidString) }
+        let selected = matches.isEmpty ? portfolios : matches
+        let groups = Dictionary(grouping: selected, by: \.currencyCode)
+        List {
+            if hideBalances {
+                Label("Montants masqués", systemImage: "eye.slash")
+            } else if selected.isEmpty {
+                Text("Aucun portefeuille dans la sélection.")
+            } else {
+                ForEach(groups.keys.sorted(), id: \.self) { currency in
+                    Section("Répartition · \(currency)") {
+                        ForEach(groups[currency] ?? []) { portfolio in
+                            DisclosureGroup(portfolio.name) {
+                                LabeledContent("Valeur des positions", value: portfolio.holdingsValue.currency(currency))
+                                LabeledContent("Liquidités", value: portfolio.cashBalance.currency(currency))
+                                ForEach(portfolio.holdings.sorted { $0.marketValueInPortfolioCurrency > $1.marketValueInPortfolioCurrency }) { holding in
+                                    LabeledContent(holding.displayName, value: holding.marketValueInPortfolioCurrency.currency(currency))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Analyses")
     }
 }
 
