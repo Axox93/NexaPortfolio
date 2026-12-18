@@ -666,6 +666,10 @@ struct DashboardView: View {
             Text(isLoadingPerformance ? "Calcul…" : "Indisponible")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(AppTheme.secondaryText)
+            if !isLoadingPerformance && selectedPerformancePeriod == .oneDay {
+                Text("Le calcul exige un cours de référence et un taux de change pour toutes les positions concernées.")
+                    .font(.caption2).foregroundStyle(AppTheme.secondaryText)
+            }
         }
     }
 
@@ -892,16 +896,22 @@ struct DashboardView: View {
     }
 
     private func recordValuation() {
-        guard !hasMixedCurrencies, !holdings.isEmpty, totalValue.isFinite,
-              marketData.errorMessage == nil else { return }
+        guard marketData.errorMessage == nil else { return }
         let now = Date.now
-        guard holdings.allSatisfy({ holding in
-            holding.currentPrice > 0 && (holding.lastUpdated.map { now.timeIntervalSince($0) < 4 * 86_400 } ?? false)
-        }) else { return }
-        let latest = valuations.last { $0.scope == valuationScope }
-        if let latest, now.timeIntervalSince(latest.date) < 900 { return }
-        let sample = Valuation(date: now, amount: totalValue, scope: valuationScope)
-        if let encoded = try? JSONEncoder().encode(Array((valuations + [sample]).suffix(20_000))) {
+        let previous = valuations
+        let groups = Dictionary(grouping: portfolios, by: \.currencyCode)
+        let samples = groups.compactMap { currency, group -> Valuation? in
+            let positions = group.flatMap(\.holdings).filter { $0.quantity > 0 }
+            guard positions.allSatisfy({ holding in
+                holding.currentPrice > 0 && (holding.lastUpdated.map { now.timeIntervalSince($0) < 4 * 86_400 } ?? false)
+            }) else { return nil }
+            let scope = ([currency] + group.map { $0.id.uuidString }.sorted()).joined(separator: "/")
+            if let latest = previous.last(where: { $0.scope == scope }), now.timeIntervalSince(latest.date) < 900 { return nil }
+            let value = group.reduce(0.0) { $0 + $1.totalValue }
+            return value.isFinite ? Valuation(date: now, amount: value, scope: scope) : nil
+        }
+        guard !samples.isEmpty else { return }
+        if let encoded = try? JSONEncoder().encode(Array((previous + samples).suffix(20_000))) {
             valuationData = encoded
         }
     }
@@ -970,10 +980,13 @@ struct DashboardView: View {
     private func loadSelectedPerformance() async {
         isLoadingPerformance = true
         defer { isLoadingPerformance = false }
-        historicalPerformance = await marketData.performance(
+        let requestID = performanceTaskID
+        let result = await marketData.performance(
             portfolios: portfolios,
             since: selectedPerformancePeriod.startDate
         )
+        guard !Task.isCancelled, requestID == performanceTaskID else { return }
+        historicalPerformance = result
     }
 
     private var performanceTaskID: String {

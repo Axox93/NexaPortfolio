@@ -562,8 +562,24 @@ struct DividendsView: View {
             calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date
         }
         return VStack(alignment: .leading, spacing: 12) {
+            Text("Prochains versements").font(.headline)
+            ForEach(upcomingDividends) { dividend in
+                let history = payments.filter {
+                    $0.symbol == dividend.holding.symbol &&
+                    $0.portfolio?.id == dividend.holding.portfolio?.id
+                }.map(\.date)
+                if !history.contains(where: { $0 >= dividend.date && $0 > .now }) {
+                    let estimated = DividendCalculationService.estimatedPayment(after: dividend.date, payments: history, now: .now)
+                    LabeledContent {
+                        Text(estimated.map { $0.formatted(date: .abbreviated, time: .omitted) + " · estimé" } ?? "À confirmer")
+                    } label: {
+                        Text(dividend.holding.displayName)
+                        Text((dividend.holding.portfolio?.name ?? dividend.holding.symbol) + " · Détachement " + dividend.date.formatted(date: .abbreviated, time: .omitted))
+                    }
+                }
+            }
             Text("Dates de versement enregistrées").font(.headline)
-            Text("Les dates de paiement futures apparaissent lorsqu’un versement daté est enregistré. La source des cours fournit les détachements.")
+            Text("Les estimations utilisent la cadence des paiements passés du même titre dans le même portefeuille.")
                 .font(.footnote).foregroundStyle(AppTheme.secondaryText)
             if groups.isEmpty { Text("Aucun versement daté dans cette sélection.") }
             ForEach(groups.keys.sorted(by: >), id: \.self) { month in

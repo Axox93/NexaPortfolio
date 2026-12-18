@@ -352,6 +352,28 @@ enum PortfolioPerformanceEngine {
 }
 
 enum DividendCalculationService {
+    static func estimatedPayment(after exDate: Date, payments: [Date], now: Date, calendar: Calendar = .current) -> Date? {
+        let paid = Set(payments.filter { $0 <= now }.map { calendar.startOfDay(for: $0) }).sorted()
+        guard paid.count >= 3, let latest = paid.last else { return nil }
+        let recent = Array(paid.suffix(5))
+        let intervals = zip(recent, recent.dropFirst()).compactMap {
+            calendar.dateComponents([.day], from: $0.0, to: $0.1).day
+        }.sorted()
+        guard !intervals.isEmpty else { return nil }
+        let cadence = intervals[intervals.count / 2]
+        guard (7...380).contains(cadence),
+              intervals.allSatisfy({ abs($0 - cadence) <= max(4, cadence / 5) })
+        else { return nil }
+        let earliest = max(calendar.startOfDay(for: now), calendar.startOfDay(for: exDate))
+        for offset in 1...3 {
+            guard let date = calendar.date(byAdding: .day, value: cadence * offset, to: latest) else { continue }
+            if date >= earliest {
+                let delay = calendar.dateComponents([.day], from: calendar.startOfDay(for: exDate), to: date).day ?? 999
+                return delay <= 60 ? date : nil
+            }
+        }
+        return nil
+    }
     static func requiredCapital(monthlyGoal: Double, annualYield: Double) -> Double? {
         guard monthlyGoal.isFinite, monthlyGoal > 0, annualYield.isFinite, annualYield > 0 else { return nil }
         let capital = monthlyGoal * 12 / annualYield

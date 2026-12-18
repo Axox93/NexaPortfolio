@@ -185,14 +185,14 @@ actor MarketDataClient {
         let uniqueSymbols = Array(Set(symbols.map { $0.uppercased() }))
         var values: [String: MarketQuote] = [:]
 
-        await withTaskGroup(of: MarketQuote?.self) { group in
+        await withTaskGroup(of: (String, MarketQuote?).self) { group in
             for symbol in uniqueSymbols {
                 group.addTask {
-                    try? await self.quote(for: symbol)
+                    (symbol, try? await self.quote(for: symbol))
                 }
             }
-            for await quote in group {
-                if let quote { values[quote.symbol.uppercased()] = quote }
+            for await (symbol, quote) in group {
+                if let quote { values[symbol] = quote }
             }
         }
         return values
@@ -637,6 +637,15 @@ final class MarketDataStore: ObservableObject {
             let symbol = "\(currency)\(targetCurrency)=X"
             if let quote = quotes[symbol], quote.price > 0 {
                 rates[currency] = quote.price
+            }
+        }
+        let unresolved = missing.filter { rates[$0] == nil }
+        if !unresolved.isEmpty {
+            let inverse = await client.quotes(for: unresolved.map { "\(targetCurrency)\($0)=X" })
+            for currency in unresolved {
+                if let price = inverse["\(targetCurrency)\(currency)=X"]?.price, price.isFinite, price > 0 {
+                    rates[currency] = 1 / price
+                }
             }
         }
         guard missing.allSatisfy({ rates[$0] != nil }) else { return nil }

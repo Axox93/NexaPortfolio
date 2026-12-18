@@ -37,6 +37,18 @@ let taxedReinvestment = DividendCalculationService.project(initialCapital: 1000,
     annualYield: 0.12, reinvestment: 1, years: 1, taxRate: 0.25).first
 near(taxedReinvestment?.capital, 1000 * pow(1.0075, 12), "Réinvestissement net")
 print("Tests de calcul des dividendes réussis.")
+let paymentBase = Date(timeIntervalSince1970: 1_700_000_000)
+var paymentCalendar = Calendar(identifier: .gregorian)
+paymentCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+func paymentDay(_ offset: Int) -> Date {
+    paymentCalendar.date(byAdding: .day, value: offset, to: paymentCalendar.startOfDay(for: paymentBase))!
+}
+precondition(DividendCalculationService.estimatedPayment(after: paymentDay(80),
+    payments: [paymentDay(0), paymentDay(30), paymentDay(60)],
+    now: paymentDay(75), calendar: paymentCalendar) == paymentDay(90))
+precondition(DividendCalculationService.estimatedPayment(after: paymentDay(80),
+    payments: [paymentDay(0), paymentDay(60)],
+    now: paymentDay(75), calendar: paymentCalendar) == nil)
 near(PortfolioPerformanceEngine.timeWeightedReturn([
     .init(openingAfterFlow: 1000, closingBeforeFlow: 1100),
     .init(openingAfterFlow: 1600, closingBeforeFlow: 1760)
